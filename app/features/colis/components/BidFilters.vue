@@ -20,6 +20,7 @@ const statusFilters: Array<{ key: BidFilter; label: string }> = [
   { key: 'PAYMENT_ESCROWED', label: 'À traiter' },
   { key: 'ACCEPTED', label: 'Acceptés' },
   { key: 'IN_TRANSIT', label: 'En transit' },
+  { key: 'ARRIVED', label: 'Arrivés' },
   { key: 'COMPLETED', label: 'Livrés' },
   { key: 'REJECTED', label: 'Refusés' },
   { key: 'CANCELLED', label: 'Annulés' },

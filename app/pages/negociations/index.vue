@@ -17,8 +17,8 @@ onMounted(() => fetchAll())
 type Tab = 'all' | 'active' | 'done'
 const activeTab = ref<Tab>('all')
 
-const ACTIVE_STATUSES = ['OPEN', 'AWAITING_TRIP', 'AWAITING_PAYMENT', 'ACCEPTED']
-const DONE_STATUSES = ['REJECTED', 'AUTO_REJECTED', 'EXPIRED']
+const ACTIVE_STATUSES = ['OPEN', 'AWAITING_TRIP', 'AWAITING_PAYMENT', 'AWAITING_COMMISSION', 'AWAITING_DEPOSIT', 'ACCEPTED']
+const DONE_STATUSES = ['REJECTED', 'CANCELLED', 'AUTO_REJECTED', 'EXPIRED']
 
 const activeCount = computed(() => threads.value.filter(t => ACTIVE_STATUSES.includes(t.status)).length)
 const doneCount = computed(() => threads.value.filter(t => DONE_STATUSES.includes(t.status)).length)

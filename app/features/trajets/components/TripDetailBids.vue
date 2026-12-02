@@ -90,13 +90,14 @@ watch(() => props.loadingBidId, (newVal, oldVal) => {
 type BidViewMode = 'cards' | 'table'
 const viewMode = ref<BidViewMode>('cards')
 
-type StatusFilter = 'TOUS' | 'NEGOTIATING' | 'PAYMENT_ESCROWED' | 'ACCEPTED' | 'IN_TRANSIT' | 'COMPLETED' | 'REJECTED' | 'CANCELLED'
+type StatusFilter = 'TOUS' | 'NEGOTIATING' | 'PAYMENT_ESCROWED' | 'ACCEPTED' | 'IN_TRANSIT' | 'ARRIVED' | 'COMPLETED' | 'REJECTED' | 'CANCELLED'
 const statusFilters: Array<{ key: StatusFilter; label: string }> = [
   { key: 'TOUS', label: 'Tous' },
   { key: 'NEGOTIATING', label: 'Négociation' },
   { key: 'PAYMENT_ESCROWED', label: 'À traiter' },
   { key: 'ACCEPTED', label: 'Acceptés' },
   { key: 'IN_TRANSIT', label: 'En transit' },
+  { key: 'ARRIVED', label: 'Arrivés' },
   { key: 'COMPLETED', label: 'Livrés' },
   { key: 'REJECTED', label: 'Refusés' },
   { key: 'CANCELLED', label: 'Annulés' },
@@ -110,6 +111,7 @@ const STATUS_LABELS: Record<string, string> = {
   ACCEPTED: 'Accepté',
   HANDED_OVER: 'Remis',
   IN_TRANSIT: 'En transit',
+  ARRIVED: 'Arrivé',
   REJECTED: 'Refusé',
   CANCELLED: 'Annulé',
   COMPLETED: 'Livré',
@@ -126,6 +128,7 @@ const STATUS_VARIANT: Record<string, BadgeVariants['variant']> = {
   ACCEPTED: 'success',
   HANDED_OVER: 'info',
   IN_TRANSIT: 'info',
+  ARRIVED: 'info',
   REJECTED: 'danger',
   CANCELLED: 'neutral',
   COMPLETED: 'success',
@@ -318,7 +321,7 @@ const negotiationCount = computed(() => props.bids.filter((b) => b.status === 'N
                   En transit
                 </button>
               </div>
-              <div v-else-if="bid.status === 'IN_TRANSIT'">
+              <div v-else-if="bid.status === 'IN_TRANSIT' || bid.status === 'ARRIVED'">
                 <button
                   :disabled="props.loadingBidId === bid.id"
                   class="flex items-center gap-1 px-2 py-1.5 rounded-btn text-xs font-medium text-primary border border-primary/30 hover:bg-primary/10 transition-colors disabled:opacity-50"
@@ -440,7 +443,7 @@ const negotiationCount = computed(() => props.bids.filter((b) => b.status === 'N
         </div>
 
         <!-- Action IN_TRANSIT : confirmer la livraison -->
-        <div v-else-if="bid.status === 'IN_TRANSIT'" class="pt-1">
+        <div v-else-if="bid.status === 'IN_TRANSIT' || bid.status === 'ARRIVED'" class="pt-1">
           <button
             :disabled="props.loadingBidId === bid.id"
             class="w-full flex items-center justify-center gap-1.5 h-9 rounded-btn border border-primary/50 text-primary text-xs font-medium hover:bg-primary/10 transition-colors disabled:opacity-50"

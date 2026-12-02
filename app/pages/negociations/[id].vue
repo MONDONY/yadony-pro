@@ -32,8 +32,11 @@ const STATUS_LABEL: Record<string, string> = {
   OPEN: 'En cours',
   AWAITING_TRIP: 'Trajet à lier',
   AWAITING_PAYMENT: 'En attente paiement',
+  AWAITING_COMMISSION: 'Commission à régler',
+  AWAITING_DEPOSIT: 'Dépôt en cours',
   ACCEPTED: 'Acceptée',
   REJECTED: 'Refusée',
+  CANCELLED: 'Annulée',
   AUTO_REJECTED: 'Non retenue',
   EXPIRED: 'Expirée',
 }
@@ -42,8 +45,11 @@ const STATUS_CLASS: Record<string, string> = {
   OPEN: 'bg-blue-500/15 text-blue-400',
   AWAITING_TRIP: 'bg-amber-500/15 text-amber-400',
   AWAITING_PAYMENT: 'bg-purple-500/15 text-purple-400',
+  AWAITING_COMMISSION: 'bg-amber-500/15 text-amber-400',
+  AWAITING_DEPOSIT: 'bg-purple-500/15 text-purple-400',
   ACCEPTED: 'bg-green-500/15 text-green-400',
   REJECTED: 'bg-red-500/15 text-red-400',
+  CANCELLED: 'bg-border text-text-muted',
   AUTO_REJECTED: 'bg-border text-text-muted',
   EXPIRED: 'bg-border text-text-muted',
 }

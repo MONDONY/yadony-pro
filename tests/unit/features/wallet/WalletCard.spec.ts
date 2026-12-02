@@ -7,7 +7,7 @@ const state = {
   balance: ref<number | null>(42.5),
   currency: ref('EUR'),
   transactions: ref([
-    { type: 'TOPUP', amount: 20, balanceAfter: 42.5, paymentRef: 'pi_1', createdAt: '2026-07-01T10:00:00Z' },
+    { type: 'TOP_UP', amount: 20, balanceAfter: 42.5, paymentRef: 'pi_1', createdAt: '2026-07-01T10:00:00Z' },
   ]),
   balances: ref<unknown[]>([]),
   estimatedTotal: ref<number | null>(null),
@@ -70,11 +70,13 @@ describe('WalletCard', () => {
 
   it('liste les transactions, chacune dans sa devise', async () => {
     state.transactions.value = [
-      { type: 'TOPUP', amount: 20, balanceAfter: 42.5, paymentRef: 'pi_1', createdAt: '2026-07-01T10:00:00Z' },
-      { type: 'COMMISSION', amount: -6000, balanceAfter: 9000, paymentRef: null, createdAt: '2026-07-02T10:00:00Z', currency: 'XOF' },
+      { type: 'TOP_UP', amount: 20, balanceAfter: 42.5, paymentRef: 'pi_1', createdAt: '2026-07-01T10:00:00Z' },
+      { type: 'COMMISSION_DEDUCTED', amount: -6000, balanceAfter: 9000, paymentRef: null, createdAt: '2026-07-02T10:00:00Z', currency: 'XOF' },
     ]
     const wrapper = await mountCard()
     expect(wrapper.text()).toContain('Recharge')
+    expect(wrapper.text()).toContain('Commission')
+    expect(wrapper.text()).not.toContain('COMMISSION_DEDUCTED')
     expect(wrapper.find('[data-test="wallet-tx-0"]').text().replace(/[\s  ]/g, '')).toBe('+20,00€')
     expect(wrapper.find('[data-test="wallet-tx-1"]').text().replace(/[\s  ]/g, '')).toBe('−6000FCFA')
   })

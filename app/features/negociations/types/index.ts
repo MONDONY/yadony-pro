@@ -2,8 +2,11 @@ export type NegotiationStatus =
   | 'OPEN'
   | 'AWAITING_TRIP'
   | 'AWAITING_PAYMENT'
+  | 'AWAITING_COMMISSION'
+  | 'AWAITING_DEPOSIT'
   | 'ACCEPTED'
   | 'REJECTED'
+  | 'CANCELLED'
   | 'AUTO_REJECTED'
   | 'EXPIRED'
 

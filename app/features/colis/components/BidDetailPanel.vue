@@ -29,6 +29,7 @@ const statusLabel: Record<BidStatus, string> = {
   ACCEPTED: 'Accepté',
   HANDED_OVER: 'Remis',
   IN_TRANSIT: 'En transit',
+  ARRIVED: 'Arrivé',
   REJECTED: 'Refusé',
   CANCELLED: 'Annulé',
   COMPLETED: 'Livré',
@@ -165,7 +166,7 @@ function formatHistoryDate(iso: string): string {
         </section>
 
         <!-- Tracking -->
-        <section v-if="bid.trackingNumber || ['ACCEPTED','HANDED_OVER','IN_TRANSIT','COMPLETED'].includes(bid.status)">
+        <section v-if="bid.trackingNumber || ['ACCEPTED','HANDED_OVER','IN_TRANSIT','ARRIVED','COMPLETED'].includes(bid.status)">
           <SectionLabel as="h3" class="mb-3">Suivi du colis</SectionLabel>
 
           <!-- Numéro de suivi -->
@@ -192,7 +193,8 @@ function formatHistoryDate(iso: string): string {
                 { key: 'ACCEPTED',    label: 'Colis accepté',      icon: CheckCircle },
                 { key: 'HANDED_OVER', label: 'Colis remis',       icon: Package },
                 { key: 'IN_TRANSIT',  label: 'En transit',        icon: Truck },
-                { key: 'COMPLETED',   label: 'Livré',             icon: MapPin },
+                { key: 'ARRIVED',     label: 'Arrivé',            icon: MapPin },
+                { key: 'COMPLETED',   label: 'Livré',             icon: CheckCircle },
               ]"
               :key="step.key"
               class="flex items-start gap-3 pb-4 last:pb-0"
@@ -200,21 +202,21 @@ function formatHistoryDate(iso: string): string {
               <div class="flex flex-col items-center shrink-0">
                 <div :class="cn(
                   'w-7 h-7 rounded-full flex items-center justify-center border-2',
-                  ['ACCEPTED','HANDED_OVER','IN_TRANSIT','COMPLETED'].indexOf(bid.status) >= i
+                  ['ACCEPTED','HANDED_OVER','IN_TRANSIT','ARRIVED','COMPLETED'].indexOf(bid.status) >= i
                     ? 'bg-primary border-primary text-on-primary'
                     : 'bg-bg border-border text-text-muted'
                 )">
                   <component :is="step.icon" class="w-3.5 h-3.5" />
                 </div>
-                <div v-if="i < 3" class="w-0.5 h-4 mt-1" :class="
-                  ['ACCEPTED','HANDED_OVER','IN_TRANSIT','COMPLETED'].indexOf(bid.status) > i
+                <div v-if="i < 4" class="w-0.5 h-4 mt-1" :class="
+                  ['ACCEPTED','HANDED_OVER','IN_TRANSIT','ARRIVED','COMPLETED'].indexOf(bid.status) > i
                     ? 'bg-primary'
                     : 'bg-border'
                 " />
               </div>
               <p :class="cn(
                 'text-sm pt-0.5',
-                ['ACCEPTED','HANDED_OVER','IN_TRANSIT','COMPLETED'].indexOf(bid.status) >= i
+                ['ACCEPTED','HANDED_OVER','IN_TRANSIT','ARRIVED','COMPLETED'].indexOf(bid.status) >= i
                   ? 'text-text font-medium'
                   : 'text-text-muted'
               )">{{ step.label }}</p>

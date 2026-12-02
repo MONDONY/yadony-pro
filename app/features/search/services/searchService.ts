@@ -11,6 +11,7 @@ const STATUS_LABELS: Record<string, string> = {
   ACCEPTED: 'Accepté',
   HANDED_OVER: 'Remis',
   IN_TRANSIT: 'En transit',
+  ARRIVED: 'Arrivé',
   REJECTED: 'Refusé',
   CANCELLED: 'Annulé',
   COMPLETED: 'Livré',
