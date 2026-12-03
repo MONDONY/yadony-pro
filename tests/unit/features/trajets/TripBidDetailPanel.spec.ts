@@ -44,6 +44,12 @@ describe('TripBidDetailPanel', () => {
     expect(wrapper.find('[data-test="detail-cancel"]').exists()).toBe(true)
   })
 
+  it('ARRIVED : affiche « Arrivé » et propose de confirmer la livraison', () => {
+    const wrapper = mountPanel(bid({ status: 'ARRIVED' }))
+    expect(wrapper.text()).toContain('Arrivé')
+    expect(wrapper.find('[data-test="detail-request-delivery"]').exists()).toBe(true)
+  })
+
   it('émet confirm-presence au clic', async () => {
     const wrapper = mountPanel(bid({ status: 'ACCEPTED' }))
     await wrapper.find('[data-test="detail-confirm-presence"]').trigger('click')

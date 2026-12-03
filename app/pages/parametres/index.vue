@@ -32,6 +32,7 @@ const {
 const {
   descriptor: payoutDescriptor,
   isWorking: payoutWorking,
+  error: payoutError,
   fetchAccount: fetchPayoutAccount,
   startOnboarding: startPayoutOnboarding,
   refresh: refreshPayout,
@@ -90,6 +91,7 @@ async function onSetupPayout() {
       :action="payoutDescriptor.action"
       :can-refresh="payoutDescriptor.canRefresh"
       :is-working="payoutWorking"
+      :error="payoutError"
       @setup="onSetupPayout"
       @refresh="refreshPayout"
     />

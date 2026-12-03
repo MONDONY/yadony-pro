@@ -12,6 +12,8 @@ const props = defineProps<{
   action: PayoutAction
   canRefresh: boolean
   isWorking: boolean
+  /** Raison d'un échec de configuration (ex. compte américain ou canadien : à faire dans l'app). */
+  error?: string | null
 }>()
 
 const emit = defineEmits<{ setup: []; refresh: [] }>()
@@ -70,5 +72,7 @@ const actionLabel = computed(() =>
         J’ai terminé, actualiser
       </Button>
     </div>
+
+    <p v-if="error" class="mt-3 text-sm text-danger" role="alert" data-test="payout-error">{{ error }}</p>
   </div>
 </template>

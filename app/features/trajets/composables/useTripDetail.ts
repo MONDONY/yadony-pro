@@ -99,8 +99,9 @@ export function useTripDetail(tripId: string) {
     try {
       await svc.deleteAnnouncement(tripId)
       router.push('/trajets')
-    } catch {
-      error.value = 'Impossible de supprimer ce trajet.'
+    } catch (e) {
+      // 409 trip-has-parcels / deletion-impossible : le serveur dit pourquoi, dans la langue du compte.
+      error.value = extractProblem(e).detail || 'Impossible de supprimer ce trajet.'
     } finally {
       deleteLoading.value = false
     }
@@ -284,7 +285,7 @@ export function useTripDetail(tripId: string) {
     const t = trip.value
     if (!t) return { fillRatePct: 0, grossRevenueEuros: 0, commissionEuros: 0, netRevenueEuros: 0, revenuePerKg: 0 }
     const confirmed = bids.value.filter((b) =>
-      ['ACCEPTED', 'HANDED_OVER', 'IN_TRANSIT', 'COMPLETED'].includes(b.status),
+      ['ACCEPTED', 'HANDED_OVER', 'IN_TRANSIT', 'ARRIVED', 'COMPLETED'].includes(b.status),
     )
     // Sommes dans la devise du trajet, arrondies à sa précision : en francs CFA
     // un centime n'existe pas. Net et total payé viennent des bids (montants du

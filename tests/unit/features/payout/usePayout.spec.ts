@@ -74,6 +74,16 @@ describe('usePayout', () => {
     expect(error.value).toBe('Impossible de démarrer la configuration des paiements. Veuillez réessayer.')
   })
 
+  it('compte US/Canada (422 account-token-required) : renvoie vers l\'app', async () => {
+    mockCreateAccount.mockRejectedValue({ data: { code: 'account-token-required', detail: 'Mettez l\'application à jour.' } })
+    const { startOnboarding, error } = (await importComposable())()
+    const url = await startOnboarding()
+    expect(url).toBeNull()
+    expect(mockCreateOnboardingLink).not.toHaveBeenCalled()
+    expect(error.value).toContain('dans l’app Yadony')
+    expect(error.value).not.toContain('Mettez l')
+  })
+
   it('refresh re-pulls the account', async () => {
     mockRefreshAccount.mockResolvedValue({ stripeAccountId: 'a', stripeAccountStatus: 'ONBOARDING_COMPLETE' })
     const { account, refresh } = (await importComposable())()

@@ -46,10 +46,21 @@ async function submitCardTopup() {
 }
 
 const TX_LABELS: Record<string, string> = {
-  TOPUP: 'Recharge',
-  COMMISSION: 'Commission',
-  PAYOUT: 'Virement',
+  TOP_UP: 'Recharge',
+  TOP_UP_CODE: 'Recharge par code',
+  BID_PAYMENT: 'Paiement de colis',
+  COMMISSION_DEDUCTED: 'Commission',
+  SUPPLEMENT_COMMISSION_DEDUCTED: 'Commission sur supplément',
+  AMENDMENT_COMMISSION_DEDUCTED: 'Commission sur modification',
   REFUND: 'Remboursement',
+  REFERRAL_REWARD: 'Récompense de parrainage',
+  ADMIN_REFUND_OUT: 'Remboursement par Yadony',
+  SELF_REFUND_OUT: 'Remboursement vers votre compte',
+  FORFEITED_ON_DELETION: 'Solde perdu à la suppression du compte',
+  ADMIN_CREDIT: 'Crédit Yadony',
+  ADMIN_DEBIT: 'Débit Yadony',
+  TOPUP_DISPUTED: 'Recharge contestée',
+  TOPUP_DISPUTE_REVERSED: 'Contestation annulée',
 }
 
 /** Montant signé d'une ligne, dans sa devise (celle du portefeuille en repli). */

@@ -39,6 +39,7 @@ const STATUS_LABELS: Record<string, string> = {
   ACCEPTED: 'Accepté',
   HANDED_OVER: 'Remis',
   IN_TRANSIT: 'En transit',
+  ARRIVED: 'Arrivé',
   REJECTED: 'Refusé',
   CANCELLED: 'Annulé',
   COMPLETED: 'Livré',
@@ -52,6 +53,7 @@ const STATUS_VARIANT: Record<string, BadgeVariants['variant']> = {
   ACCEPTED: 'success',
   HANDED_OVER: 'info',
   IN_TRANSIT: 'info',
+  ARRIVED: 'info',
   REJECTED: 'danger',
   CANCELLED: 'neutral',
   COMPLETED: 'success',
@@ -330,7 +332,7 @@ function submitCounter() {
           </button>
 
           <!-- IN_TRANSIT : confirmer la livraison + annulation après remise -->
-          <template v-else-if="bid.status === 'IN_TRANSIT'">
+          <template v-else-if="bid.status === 'IN_TRANSIT' || bid.status === 'ARRIVED'">
             <button
               :disabled="isBusy"
               class="w-full flex items-center justify-center gap-1.5 h-10 rounded-btn border border-primary/50 text-primary text-sm font-medium hover:bg-primary/10 transition-colors disabled:opacity-50"

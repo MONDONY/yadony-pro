@@ -50,7 +50,7 @@ function computeInitials(name: string): string {
 function inferPaymentStatus(status: string): Bid['paymentStatus'] {
   if (status === 'COMPLETED') return 'RELEASED'
   if (['REJECTED', 'CANCELLED', 'NO_SHOW', 'PARCEL_REFUSED', 'EXPIRED'].includes(status)) return 'REFUNDED'
-  if (['PAYMENT_ESCROWED', 'ACCEPTED', 'HANDED_OVER', 'IN_TRANSIT'].includes(status)) return 'ESCROWED'
+  if (['PAYMENT_ESCROWED', 'ACCEPTED', 'HANDED_OVER', 'IN_TRANSIT', 'ARRIVED'].includes(status)) return 'ESCROWED'
   return 'PENDING'
 }
 

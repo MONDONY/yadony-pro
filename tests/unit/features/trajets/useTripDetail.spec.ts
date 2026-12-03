@@ -240,6 +240,30 @@ describe('useTripDetail', () => {
     expect(pushMock).not.toHaveBeenCalled()
   })
 
+  it('deleteTrip affiche la raison du serveur quand des colis sont engagés (409 trip-has-parcels)', async () => {
+    mockSvc.deleteAnnouncement.mockRejectedValue({
+      data: { code: 'trip-has-parcels', detail: 'Annulez d\'abord les colis engagés sur ce trajet.' },
+    })
+    const { useTripDetail } = await import('@/features/trajets/composables/useTripDetail')
+    const { error, deleteTrip } = useTripDetail('trip-1')
+    await deleteTrip()
+    expect(error.value).toBe('Annulez d\'abord les colis engagés sur ce trajet.')
+    expect(pushMock).not.toHaveBeenCalled()
+  })
+
+  it('kpis compte un colis arrivé (ARRIVED) dans les revenus du trajet', async () => {
+    mockSvc.getAnnouncement.mockResolvedValue({ id: 't1', availableWeightKg: 20, usedWeightKg: 10, confirmedParcelCount: 2, pendingBidCount: 0, status: 'ACTIVE' })
+    mockSvc.getAnnouncementBids.mockResolvedValue([
+      { id: 'b1', status: 'ARRIVED', paymentAmountEuros: 80, earningsEuros: 64 },
+    ])
+    const { useTripDetail } = await import('@/features/trajets/composables/useTripDetail')
+    const { kpis, fetchTrip, fetchBids } = useTripDetail('trip-1')
+    await fetchTrip()
+    await fetchBids()
+    expect(kpis.value.grossRevenueEuros).toBe(80)
+    expect(kpis.value.netRevenueEuros).toBe(64)
+  })
+
   it('publishTrip publie puis recharge le trajet', async () => {
     const fakeTrip = { id: 'trip-1', status: 'DRAFT', availableWeightKg: 20, usedWeightKg: 5, confirmedParcelCount: 0, pendingBidCount: 0 }
     mockSvc.publishAnnouncement.mockResolvedValue({ ...fakeTrip, status: 'ACTIVE' })
