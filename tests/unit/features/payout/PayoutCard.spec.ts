@@ -46,6 +46,15 @@ describe('PayoutCard', () => {
     expect(wrapper.find('[data-test="payout-refresh"]').exists()).toBe(false)
   })
 
+  it('affiche la raison d\'un échec de configuration', () => {
+    const wrapper = mountCard({ error: 'À faire dans l’app Yadony.' })
+    expect(wrapper.find('[data-test="payout-error"]').text()).toBe('À faire dans l’app Yadony.')
+  })
+
+  it('n\'affiche aucune alerte sans erreur', () => {
+    expect(mountCard().find('[data-test="payout-error"]').exists()).toBe(false)
+  })
+
   it('disables the setup button and shows an opening label while working', () => {
     const wrapper = mountCard({ isWorking: true })
     const btn = wrapper.find('[data-test="payout-setup"]')

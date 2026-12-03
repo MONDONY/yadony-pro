@@ -1,5 +1,6 @@
 import { ref, computed } from 'vue'
 import { payoutService } from '@/features/payout/services/payoutService'
+import { extractProblem } from '@/lib/apiError'
 import { describePayoutStatus, type ConnectAccount } from '@/features/payout/types/index'
 
 export function usePayout() {
@@ -37,8 +38,13 @@ export function usePayout() {
       }
       const link = await svc.createOnboardingLink()
       return link.url
-    } catch {
-      error.value = 'Impossible de démarrer la configuration des paiements. Veuillez réessayer.'
+    } catch (e) {
+      // Comptes américains et canadiens : Stripe exige un jeton créé sur l'appareil avec la clé publiable.
+      // Le portail n'a pas Stripe.js, la configuration se fait dans l'app (le texte du serveur parle de « mettre l'app à jour »).
+      error.value =
+        extractProblem(e).code === 'account-token-required'
+          ? 'Les versements d’un compte américain ou canadien se configurent dans l’app Yadony, rubrique Versements. Ce n’est pas encore possible depuis le portail.'
+          : 'Impossible de démarrer la configuration des paiements. Veuillez réessayer.'
       return null
     } finally {
       isWorking.value = false
