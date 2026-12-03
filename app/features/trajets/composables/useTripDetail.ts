@@ -4,8 +4,10 @@ import { useRouter } from 'vue-router'
 import { tripsService } from '@/features/trajets/services/tripsService'
 import { conversationsService } from '@/features/messagerie/services/conversationsService'
 import { cancellationService } from '@/features/cancellation/services/cancellationService'
-import { extractProblem } from '@/lib/apiError'
-import type { RescheduleTripPayload, RescheduleTripResult, Trip, TripBid, TripInsights, TripKpis } from '@/features/trajets/types/index'
+import { extractProblem, TECHNICAL_ERROR_PATTERN } from '@/lib/apiError'
+import { arrivalRangeError, maxArrivalDaysAfterDeparture } from '@/lib/dates'
+import { capacityView } from '@/features/trajets/lib/tripCapacity'
+import type { AnnounceDelayPayload, RescheduleTripPayload, RescheduleTripResult, Trip, TripBid, TripDelay, TripInsights, TripKpis } from '@/features/trajets/types/index'
 
 const publishErrorMessages: Record<string, string> = {
   'kyc-not-verified': 'Vérifiez votre identité avant de publier ce trajet.',
@@ -23,8 +25,15 @@ const rescheduleErrorMessages: Record<string, string> = {
   'invalid-departure-date': 'La nouvelle date de départ doit être dans le futur.',
   'handover-deadline-past': 'La date limite de remise doit être dans le futur.',
   'arrival-before-departure': 'La date d’arrivée ne peut pas précéder le départ.',
-  'arrival-too-far': 'L’arrivée doit avoir lieu au plus 3 jours après le départ.',
   'arrival-time-before-departure': 'Le même jour, l’heure d’arrivée doit suivre l’heure de départ.',
+}
+
+const delayErrorMessages: Record<string, string> = {
+  'trip-delay-not-allowed': 'Seul un trajet en cours peut porter une annonce de retard.',
+  'trip-delay-too-frequent': '5 retards au plus par 24 heures. Réessayez plus tard.',
+  'trip-delay-reason-invalid': 'Ce motif ne vaut que pour un trajet en bateau.',
+  'arrival-range-invalid': 'Vérifiez la nouvelle arrivée estimée : au plus tôt, puis au plus tard.',
+  forbidden: 'Ce trajet ne vous appartient pas.',
 }
 
 export function useTripDetail(tripId: string) {
@@ -41,6 +50,8 @@ export function useTripDetail(tripId: string) {
   const recipientChatError = ref<string | null>(null)
   const rescheduleLoading = ref(false)
   const rescheduleError = ref<string | null>(null)
+  const delayLoading = ref(false)
+  const delayError = ref<string | null>(null)
 
   const svc = tripsService()
   const cancellationSvc = cancellationService()
@@ -123,11 +134,44 @@ export function useTripDetail(tripId: string) {
       return result
     } catch (e) {
       const { code, detail } = extractProblem(e)
+      if (code === 'arrival-too-far') {
+        // Le serveur chiffre le plafond selon le mode du trajet ; repli local sur le même plafond.
+        const days = maxArrivalDaysAfterDeparture(trip.value?.transportMode ?? null)
+        rescheduleError.value =
+          (detail && !TECHNICAL_ERROR_PATTERN.test(detail) ? detail : null) ||
+          `L’arrivée doit avoir lieu au plus ${days} jours après le départ.`
+        return null
+      }
       rescheduleError.value =
         (code && rescheduleErrorMessages[code]) || detail || 'Impossible de reporter ce trajet.'
       return null
     } finally {
       rescheduleLoading.value = false
+    }
+  }
+
+  /** Annonce un retard aux expéditeurs ; retourne le retard enregistré ou null en cas d'échec. */
+  async function announceDelay(payload: AnnounceDelayPayload): Promise<TripDelay | null> {
+    delayLoading.value = true
+    delayError.value = null
+    try {
+      const delay = await svc.announceDelay(tripId, payload)
+      await Promise.all([fetchTrip(), fetchBids()])
+      return delay
+    } catch (e) {
+      const { code, detail } = extractProblem(e)
+      if (code === 'arrival-too-far') {
+        delayError.value =
+          (detail && !TECHNICAL_ERROR_PATTERN.test(detail) ? detail : null)
+          || arrivalRangeError(trip.value?.departureDate ?? '', payload.arrivalDate, payload.arrivalDateMax)
+          || "L'arrivée estimée est trop éloignée du départ."
+        return null
+      }
+      delayError.value =
+        (code && delayErrorMessages[code]) || detail || "Impossible d'annoncer ce retard."
+      return null
+    } finally {
+      delayLoading.value = false
     }
   }
 
@@ -250,9 +294,9 @@ export function useTripDetail(tripId: string) {
     const gross = confirmed.reduce((sum, b) => sum + b.paymentAmountEuros, 0)
     const net = roundToCurrency(confirmed.reduce((sum, b) => sum + b.earningsEuros, 0), currency)
     const commission = roundToCurrency(gross - net, currency)
-    const used = t.usedWeightKg
+    const used = t.usedWeightKg ?? 0
     return {
-      fillRatePct: t.availableWeightKg > 0 ? Math.round((used / t.availableWeightKg) * 100) : 0,
+      fillRatePct: capacityView(t).pct,
       grossRevenueEuros: roundToCurrency(gross, currency),
       commissionEuros: commission,
       netRevenueEuros: net,
@@ -290,6 +334,8 @@ export function useTripDetail(tripId: string) {
     publishErrorCode,
     rescheduleLoading,
     rescheduleError,
+    delayLoading,
+    delayError,
     recipientChatError,
     kpis,
     fetchTrip,
@@ -298,6 +344,7 @@ export function useTripDetail(tripId: string) {
     deleteTrip,
     publishTrip,
     rescheduleTrip,
+    announceDelay,
     openRecipientChat,
     acceptBid,
     rejectBid,

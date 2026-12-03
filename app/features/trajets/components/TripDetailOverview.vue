@@ -4,7 +4,9 @@ import { computed } from 'vue'
 import { MapPin, Calendar, Clock, Package, CreditCard, FileText, Eye } from 'lucide-vue-next'
 import { SectionLabel } from '@/components/ui/section-label'
 import type { Trip, TripInsights } from '@/features/trajets/types/index'
-import { formatPerKg } from '@/lib/money'
+import { payoutMomentLabel } from '@/features/trajets/lib/payout'
+import { delayReasonLabel } from '@/features/trajets/lib/delayReasons'
+import { capacityView, isVolumeTrip, priceLabel } from '@/features/trajets/lib/tripCapacity'
 
 const props = defineProps<{
   trip: Trip
@@ -25,11 +27,29 @@ const formattedArrivalDate = computed(() =>
     : null,
 )
 
-const fillPct = computed(() =>
-  props.trip.availableWeightKg > 0
-    ? Math.round((props.trip.usedWeightKg / props.trip.availableWeightKg) * 100)
-    : 0
+const capacity = computed(() => capacityView(props.trip))
+const fillPct = computed(() => capacity.value.pct)
+const volumeTrip = computed(() => isVolumeTrip(props.trip))
+const formattedArrivalMax = computed(() =>
+  props.trip.arrivalDateMax
+    ? new Date(props.trip.arrivalDateMax).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })
+    : null,
 )
+
+function formatDay(date: string): string {
+  return new Date(`${date}T12:00:00`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })
+}
+
+const latestDelay = computed(() => {
+  const d = props.trip.latestTripDelay
+  if (!d) return null
+  return {
+    reason: delayReasonLabel(d.reason),
+    from: formatDay(d.arrivalDate),
+    to: formatDay(d.arrivalDateMax),
+    message: d.message,
+  }
+})
 
 const barColor = computed(() =>
   fillPct.value >= 80 ? 'bg-success' : fillPct.value >= 40 ? 'bg-warning' : 'bg-danger'
@@ -80,8 +100,21 @@ const pricingModeLabel = computed(() => {
         <div v-if="formattedArrivalDate" class="flex items-start gap-3">
           <Calendar class="w-4 h-4 text-primary mt-0.5 flex-shrink-0" />
           <div>
-            <p class="text-xs text-text-muted">Date d'arrivée</p>
-            <p class="text-sm text-text font-medium capitalize">{{ formattedArrivalDate }}</p>
+            <p class="text-xs text-text-muted">{{ formattedArrivalMax ? "Arrivée estimée" : "Date d'arrivée" }}</p>
+            <p class="text-sm text-text font-medium capitalize">
+              {{ formattedArrivalMax ? `du ${formattedArrivalDate} au ${formattedArrivalMax}` : formattedArrivalDate }}
+            </p>
+          </div>
+        </div>
+
+        <div v-if="latestDelay" class="flex items-start gap-3" data-test="trip-latest-delay">
+          <Clock class="w-4 h-4 text-warning mt-0.5 flex-shrink-0" />
+          <div>
+            <p class="text-xs text-text-muted">Retard annoncé</p>
+            <p class="text-sm text-text font-medium">
+              {{ latestDelay.reason }}. Nouvelle arrivée estimée : du {{ latestDelay.from }} au {{ latestDelay.to }}.
+            </p>
+            <p v-if="latestDelay.message" class="mt-0.5 text-xs text-text-muted" data-test="trip-latest-delay-message">{{ latestDelay.message }}</p>
           </div>
         </div>
 
@@ -122,7 +155,7 @@ const pricingModeLabel = computed(() => {
         <div class="space-y-1.5">
           <div class="flex justify-between text-sm">
             <span class="text-text-muted">Utilisé</span>
-            <span class="font-mono tabular-nums text-text font-medium">{{ trip.usedWeightKg }} / {{ trip.availableWeightKg }} kg</span>
+            <span class="font-mono tabular-nums text-text font-medium">{{ capacity.label }}</span>
           </div>
           <div class="h-2 w-full bg-surface-el rounded-full overflow-hidden">
             <div
@@ -162,8 +195,8 @@ const pricingModeLabel = computed(() => {
           <Package class="w-4 h-4 text-primary mt-0.5 flex-shrink-0" />
           <div>
             <p class="text-xs text-text-muted">Prix</p>
-            <p class="font-mono text-sm font-semibold tabular-nums text-text">{{ formatPerKg(trip.pricePerKg, trip.currency) }}</p>
-            <p class="text-xs text-text-muted mt-0.5">{{ pricingModeLabel }}</p>
+            <p class="font-mono text-sm font-semibold tabular-nums text-text">{{ priceLabel(trip) }}</p>
+            <p class="text-xs text-text-muted mt-0.5">{{ volumeTrip ? 'Au mètre cube' : pricingModeLabel }}</p>
           </div>
         </div>
 
@@ -219,6 +252,7 @@ const pricingModeLabel = computed(() => {
         <div>
           <p class="text-xs text-text-muted">Méthodes acceptées</p>
           <p class="text-sm text-text font-medium">{{ paymentMethods.join(', ') }}</p>
+          <p class="mt-1 text-xs text-text-muted" data-test="payout-moment">{{ payoutMomentLabel(trip) }}</p>
         </div>
       </div>
 

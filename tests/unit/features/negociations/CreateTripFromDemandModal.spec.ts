@@ -15,7 +15,17 @@ vi.mock('@/features/trajets/services/placesService', () => ({
   placesService: () => ({ autocomplete: vi.fn().mockResolvedValue([]), getDetails: vi.fn() }),
 }))
 
+let mockFlags = { road: false, boat: false }
+vi.mock('@/composables/useTransportModes', () => ({
+  useTransportModes: () => ({ getFlags: async () => mockFlags }),
+}))
+
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
+
+let mockProfile: { gpPro: boolean; proAccount: boolean } = { gpPro: false, proAccount: false }
+vi.mock('@/stores/auth', () => ({
+  useAuthStore: () => ({ carrierProfile: mockProfile }),
+}))
 
 async function importModal() {
   const { default: Modal } = await import('@/features/demandes/components/CreateTripFromDemandModal.vue')
@@ -46,6 +56,8 @@ describe('CreateTripFromDemandModal', () => {
     vi.resetModules()
     mockCreateAnnouncement.mockReset()
     mockStartNegotiation.mockReset()
+    mockFlags = { road: false, boat: false }
+    mockProfile = { gpPro: false, proAccount: false }
   })
 
   it('extracts departureCity and arrivalCity from tripCorridor', async () => {
@@ -178,12 +190,14 @@ describe('CreateTripFromDemandModal', () => {
   })
 
   it('change le mode de transport et se ferme depuis la croix et le fond', async () => {
+    mockFlags = { road: true, boat: false }
     const Modal = await importModal()
-    const { mount } = await import('@vue/test-utils')
+    const { mount, flushPromises } = await import('@vue/test-utils')
     const wrapper = mount(Modal, { props: { request: fakeRequest } })
-    const train = wrapper.findAll('button').find((b) => b.text().includes('Train'))!
-    await train.trigger('click')
-    expect(train.attributes('class')).toContain('primary')
+    await flushPromises()
+    const road = wrapper.findAll('button').find((b) => b.text().includes('Route'))!
+    await road.trigger('click')
+    expect(road.attributes('class')).toContain('primary')
     await wrapper.find('[data-test="create-trip-close"]').trigger('click')
     expect(wrapper.emitted('close')).toHaveLength(1)
     await wrapper.find('[data-test="create-trip-kg"]').setValue(12)
@@ -203,5 +217,124 @@ describe('CreateTripFromDemandModal', () => {
     const wrapper = mount(Modal, { props: { request: fakeRequest } })
     await wrapper.find('[data-test="create-trip-cancel"]').trigger('click')
     expect(wrapper.emitted('close')).toBeTruthy()
+  })
+
+  describe('mode de transport', () => {
+    async function mountWith(request: Record<string, unknown>, flags = { road: false, boat: false }) {
+      mockFlags = flags
+      const Modal = await importModal()
+      const { mount, flushPromises } = await import('@vue/test-utils')
+      const wrapper = mount(Modal, { props: { request } })
+      await flushPromises()
+      return wrapper
+    }
+    const modeLabels = (w: { findAll: (q: string) => Array<{ text: () => string }> }) =>
+      w.findAll('[data-test^="create-trip-mode-"]').map((b) => b.text())
+
+    it('demande Route, route allumée : mode figé sur Route', async () => {
+      const w = await mountWith({ ...fakeRequest, requestTransportMode: 'CAR' }, { road: true, boat: false })
+      expect(modeLabels(w)).toEqual(['Route'])
+      expect(w.find('[data-test="create-trip-blocked"]').exists()).toBe(false)
+    })
+
+    it('demande Route, route éteinte : bouton désactivé avec la raison', async () => {
+      const w = await mountWith({ ...fakeRequest, requestTransportMode: 'BUS' })
+      expect(w.get('[data-test="create-trip-submit"]').attributes('disabled')).toBeDefined()
+      expect(w.get('[data-test="create-trip-blocked"]').text()).toContain('Route')
+    })
+
+    it('demande bateau, transporteur vérifié : mode figé sur Bateau et champs m³', async () => {
+      mockProfile = { gpPro: true, proAccount: false }
+      const w = await mountWith({ ...fakeRequest, requestTransportMode: 'BOAT' }, { road: true, boat: true })
+      expect(modeLabels(w)).toEqual(['Bateau'])
+      expect(w.find('[data-test="create-trip-volume"]').exists()).toBe(true)
+      expect(w.find('[data-test="create-trip-price-m3"]').exists()).toBe(true)
+      expect(w.find('[data-test="create-trip-kg"]').exists()).toBe(false)
+      expect(w.find('[data-test="create-trip-blocked"]').exists()).toBe(false)
+    })
+
+    it('demande bateau, transporteur non vérifié : bouton désactivé avec la raison', async () => {
+      const w = await mountWith({ ...fakeRequest, requestTransportMode: 'BOAT' }, { road: true, boat: true })
+      await w.find('[data-test="create-trip-date"]').setValue('2026-06-20')
+      await fillPlaces(w)
+      expect(w.get('[data-test="create-trip-submit"]').attributes('disabled')).toBeDefined()
+      expect(w.get('[data-test="create-trip-blocked"]').text()).toContain('transporteurs vérifiés')
+    })
+
+    it('demande bateau, interrupteur éteint : raison « pas encore ouvert »', async () => {
+      mockProfile = { gpPro: true, proAccount: true }
+      const w = await mountWith({ ...fakeRequest, requestTransportMode: 'BOAT' }, { road: true, boat: false })
+      expect(w.get('[data-test="create-trip-blocked"]').text()).toContain("n'est pas encore ouvert")
+    })
+
+    async function fillBoat(w: Awaited<ReturnType<typeof mountWith>>, v: { volume: number | string; price: number | string; min: string; max: string }) {
+      await w.find('[data-test="create-trip-date"]').setValue('2026-12-01')
+      await fillPlaces(w)
+      await w.find('[data-test="create-trip-volume"]').setValue(v.volume)
+      await w.find('[data-test="create-trip-price-m3"]').setValue(v.price)
+      await w.find('[data-test="create-trip-arrival-min"]').setValue(v.min)
+      await w.find('[data-test="create-trip-arrival-max"]').setValue(v.max)
+    }
+
+    it('soumission bateau : payload au m³ avec la fourchette', async () => {
+      mockProfile = { gpPro: true, proAccount: false }
+      mockCreateAnnouncement.mockResolvedValue({ id: 'ann-boat', status: 'ACTIVE' })
+      mockStartNegotiation.mockResolvedValue({ id: 'thread-boat' })
+      const w = await mountWith({ ...fakeRequest, requestTransportMode: 'BOAT' }, { road: true, boat: true })
+      await fillBoat(w, { volume: 12, price: 600, min: '2027-01-10', max: '2027-01-25' })
+      await w.find('[data-test="create-trip-submit"]').trigger('click')
+      await new Promise((r) => setTimeout(r, 0))
+      expect(mockCreateAnnouncement).toHaveBeenCalledWith(expect.objectContaining({
+        transportMode: 'BOAT', availableKg: null, pricePerKg: null, capacityUnit: 'KG_EXACT',
+        volumeCapacityM3: 12, pricePerM3: 600, arrivalDate: '2027-01-10', arrivalDateMax: '2027-01-25',
+      }))
+      expect(mockStartNegotiation).toHaveBeenCalledWith(expect.objectContaining({
+        travelerAnnouncementId: 'ann-boat', travelerAvailableKg: 5,
+      }))
+    })
+
+    it('fourchette incohérente : soumission bloquée avec le message', async () => {
+      mockProfile = { gpPro: true, proAccount: false }
+      const w = await mountWith({ ...fakeRequest, requestTransportMode: 'BOAT' }, { road: true, boat: true })
+      await fillBoat(w, { volume: 12, price: 600, min: '2027-01-25', max: '2027-01-10' })
+      expect(w.get('[data-test="create-trip-submit"]').attributes('disabled')).toBeDefined()
+      expect(w.get('[data-test="create-trip-arrival-error"]').text()).toContain('au plus tard')
+    })
+
+    it('volume ou prix manquant : soumission bloquée', async () => {
+      mockProfile = { gpPro: true, proAccount: false }
+      const w = await mountWith({ ...fakeRequest, requestTransportMode: 'BOAT' }, { road: true, boat: true })
+      await fillBoat(w, { volume: '', price: 600, min: '2027-01-10', max: '2027-01-25' })
+      expect(w.get('[data-test="create-trip-submit"]').attributes('disabled')).toBeDefined()
+    })
+
+    it('demande peu importe (null) : avion et route proposés, avion par défaut', async () => {
+      const w = await mountWith({ ...fakeRequest, requestTransportMode: null }, { road: true, boat: false })
+      expect(modeLabels(w)).toEqual(['Avion', 'Route'])
+      expect(w.get('[data-test="create-trip-mode-PLANE"]').classes()).toContain('border-primary')
+    })
+
+    it('ancien back (champ absent), route éteinte : avion seul et envoi PLANE', async () => {
+      mockCreateAnnouncement.mockResolvedValue({ id: 'ann-1', status: 'ACTIVE' })
+      mockStartNegotiation.mockResolvedValue({ id: 'thread-1' })
+      const w = await mountWith(fakeRequest)
+      expect(modeLabels(w)).toEqual(['Avion'])
+      await w.find('[data-test="create-trip-date"]').setValue('2026-06-20')
+      await fillPlaces(w)
+      await w.find('[data-test="create-trip-submit"]').trigger('click')
+      await new Promise((r) => setTimeout(r, 0))
+      expect(mockCreateAnnouncement).toHaveBeenCalledWith(expect.objectContaining({ transportMode: 'PLANE' }))
+    })
+
+    it('demande Route : le trajet est créé dans le mode de la demande', async () => {
+      mockCreateAnnouncement.mockResolvedValue({ id: 'ann-2', status: 'ACTIVE' })
+      mockStartNegotiation.mockResolvedValue({ id: 'thread-2' })
+      const w = await mountWith({ ...fakeRequest, requestTransportMode: 'CAR' }, { road: true, boat: false })
+      await w.find('[data-test="create-trip-date"]').setValue('2026-06-20')
+      await fillPlaces(w)
+      await w.find('[data-test="create-trip-submit"]').trigger('click')
+      await new Promise((r) => setTimeout(r, 0))
+      expect(mockCreateAnnouncement).toHaveBeenCalledWith(expect.objectContaining({ transportMode: 'CAR' }))
+    })
   })
 })
