@@ -7,6 +7,7 @@ import type { Trip, TripInsights } from '@/features/trajets/types/index'
 import { payoutMomentLabel } from '@/features/trajets/lib/payout'
 import { delayReasonLabel } from '@/features/trajets/lib/delayReasons'
 import { capacityView, isVolumeTrip, priceLabel } from '@/features/trajets/lib/tripCapacity'
+import { formatNumber } from '@/features/external-parcels/lib/labels'
 
 const props = defineProps<{
   trip: Trip
@@ -164,6 +165,13 @@ const pricingModeLabel = computed(() => {
             />
           </div>
           <p class="text-xs text-text-muted text-right"><span class="font-mono tabular-nums">{{ fillPct }}%</span> rempli</p>
+          <p
+            v-if="(trip.externalParcelKg ?? 0) > 0"
+            class="text-xs text-text-muted"
+            data-test="overview-external-kg"
+          >
+            dont <span class="font-mono tabular-nums">{{ formatNumber(trip.externalParcelKg ?? 0) }}</span> kg de colis hors Yadony
+          </p>
         </div>
 
         <div class="grid grid-cols-2 gap-3 pt-1">

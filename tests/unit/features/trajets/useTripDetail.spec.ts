@@ -65,6 +65,20 @@ describe('useTripDetail', () => {
     setActivePinia(createPinia())
   })
 
+  it('fetchTrip en mode silencieux relit le trajet sans toucher à isLoading ni à error', async () => {
+    mockSvc.getAnnouncement.mockResolvedValueOnce({ id: 'trip-1', status: 'ACTIVE' })
+    const { useTripDetail } = await import('@/features/trajets/composables/useTripDetail')
+    const { trip, isLoading, error, fetchTrip } = useTripDetail('trip-1')
+    const p = fetchTrip(true)
+    expect(isLoading.value).toBe(false)
+    await p
+    expect(trip.value?.id).toBe('trip-1')
+    mockSvc.getAnnouncement.mockRejectedValueOnce(new Error('réseau'))
+    await fetchTrip(true)
+    expect(error.value).toBeNull()
+    expect(trip.value?.id).toBe('trip-1')
+  })
+
   it('fetchTrip loads trip and sets isLoading correctly', async () => {
     const fakeTrip = { id: 'trip-1', status: 'ACTIVE', availableWeightKg: 20, usedWeightKg: 5, confirmedParcelCount: 1, pendingBidCount: 2 }
     mockSvc.getAnnouncement.mockResolvedValue(fakeTrip)

@@ -7,6 +7,8 @@ import TripDetailHeader from '@/features/trajets/components/TripDetailHeader.vue
 import TripDetailOverview from '@/features/trajets/components/TripDetailOverview.vue'
 import TripDetailBids from '@/features/trajets/components/TripDetailBids.vue'
 import TripDetailRevenue from '@/features/trajets/components/TripDetailRevenue.vue'
+import ExternalParcelsSection from '@/features/external-parcels/components/ExternalParcelsSection.vue'
+import { isExternalParcelsOn } from '@/features/external-parcels/lib/rules'
 import DeleteTripModal from '@/features/trajets/components/DeleteTripModal.vue'
 import RescheduleTripModal from '@/features/trajets/components/RescheduleTripModal.vue'
 import AnnounceDelayModal from '@/features/trajets/components/AnnounceDelayModal.vue'
@@ -279,28 +281,36 @@ function onExportCsv() {
       <!-- Tab content -->
       <TripDetailOverview v-if="activeTab === 'overview'" :trip="trip" :insights="insights" />
 
-      <TripDetailBids
-        v-else-if="activeTab === 'bids'"
-        :bids="bids"
-        :is-loading="bidsLoading"
-        :loading-bid-id="loadingBidId"
-        :transport-mode="trip.transportMode"
-        @accept="onAcceptBid"
-        @reject="onRejectBid"
-        @accept-negotiation="onAcceptBidNegotiation"
-        @reject-negotiation="onRejectBidNegotiation"
-        @counter-negotiation="onCounterBidNegotiation"
-        @confirm-delivery="onConfirmDelivery"
-        @confirm-presence="onConfirmPresence"
-        @refuse-parcel="onRefuseParcel"
-        @cancel="onCancelBid"
-        @report-noshow="onReportNoShow"
-        @cancel-after-handover="onCancelAfterHandover"
-        @confirm-return="onConfirmReturn"
-        @tracking-event="onTrackingEvent"
-        @open-recipient-chat="openRecipientChat"
-        @export-csv="onExportCsv"
-      />
+      <div v-else-if="activeTab === 'bids'" class="space-y-6">
+        <TripDetailBids
+          :bids="bids"
+          :is-loading="bidsLoading"
+          :loading-bid-id="loadingBidId"
+          :transport-mode="trip.transportMode"
+          @accept="onAcceptBid"
+          @reject="onRejectBid"
+          @accept-negotiation="onAcceptBidNegotiation"
+          @reject-negotiation="onRejectBidNegotiation"
+          @counter-negotiation="onCounterBidNegotiation"
+          @confirm-delivery="onConfirmDelivery"
+          @confirm-presence="onConfirmPresence"
+          @refuse-parcel="onRefuseParcel"
+          @cancel="onCancelBid"
+          @report-noshow="onReportNoShow"
+          @cancel-after-handover="onCancelAfterHandover"
+          @confirm-return="onConfirmReturn"
+          @tracking-event="onTrackingEvent"
+          @open-recipient-chat="openRecipientChat"
+          @export-csv="onExportCsv"
+        />
+
+        <!-- Colis hors Yadony : seulement si le back sert externalParcelCount (fonction allumée, équipe) -->
+        <ExternalParcelsSection
+          v-if="isExternalParcelsOn(trip)"
+          :trip="trip"
+          @changed="fetchTrip(true)"
+        />
+      </div>
 
       <TripDetailRevenue
         v-else-if="activeTab === 'revenue'"

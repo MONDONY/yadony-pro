@@ -25,7 +25,7 @@ const describedBy = computed(() => (props.error || props.hint ? descId : undefin
       {{ label }}<span v-if="required" class="text-danger"> *</span>
     </label>
     <slot :id="id" :invalid="!!error" :described-by="describedBy" />
-    <p v-if="error" :id="descId" class="text-xs text-danger">{{ error }}</p>
+    <p v-if="error" :id="descId" data-test="field-error" class="text-xs text-danger">{{ error }}</p>
     <p v-else-if="hint" :id="descId" class="text-xs text-text-subtle">{{ hint }}</p>
   </div>
 </template>
