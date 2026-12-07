@@ -12,6 +12,12 @@ export type SubscriptionStatus =
 
 export type SubscriptionSource = 'STRIPE' | 'ADMIN_GRANT' | 'LEGACY_FREE'
 
+/**
+ * Nature de l'essai accordé par le back : `COMPANY` pour une société (essai plus long, sans trajet
+ * exigé), `STANDARD` pour les autres. Absente sans essai, et chez un back antérieur à ce champ.
+ */
+export type TrialKind = 'STANDARD' | 'COMPANY'
+
 export interface ProSubscription {
   active: boolean
   status: SubscriptionStatus
@@ -35,6 +41,11 @@ export interface ProSubscription {
   trialEligible?: boolean
   /** Durée de cet essai en jours, absente quand `trialEligible` est faux. */
   trialDays?: number | null
+  /**
+   * Nature de l'essai, qui sert uniquement aux libellés (« 3 mois » pour une société). Absente sans
+   * essai, et chez un back plus ancien : la page garde alors les libellés en jours.
+   */
+  trialKind?: TrialKind | null
 }
 
 export interface BillingSessionUrl {

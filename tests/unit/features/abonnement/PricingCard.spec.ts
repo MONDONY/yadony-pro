@@ -95,6 +95,25 @@ describe('PricingCard', () => {
       expect(wrapper.find('[data-test="pricing-card-subscribe-button"]').text()).toContain("S'abonner")
     })
 
+    it("une société voit l'essai en mois : « 3 mois offerts » et le bouton qui le dit", () => {
+      const wrapper = mount(PricingCard, { props: { cycle: 'MONTHLY', trialDays: 90, trialKind: 'COMPANY' } })
+      expect(wrapper.find('[data-test="pricing-card-trial"]').text()).toContain('3 mois offerts, puis')
+      expect(wrapper.find('[data-test="pricing-card-subscribe-button"]').text())
+        .toContain("Commencer l'essai de 3 mois")
+    })
+
+    it('un compte standard garde les libellés en jours', () => {
+      const wrapper = mount(PricingCard, { props: { cycle: 'MONTHLY', trialDays: 7, trialKind: 'STANDARD' } })
+      expect(wrapper.find('[data-test="pricing-card-trial"]').text()).toContain('7 jours offerts, puis')
+      expect(wrapper.find('[data-test="pricing-card-subscribe-button"]').text())
+        .toContain("Commencer l'essai de 7 jours")
+    })
+
+    it("une nature absente (back ancien) garde les jours, même pour 90 jours", () => {
+      const wrapper = mount(PricingCard, { props: { cycle: 'MONTHLY', trialDays: 90 } })
+      expect(wrapper.find('[data-test="pricing-card-trial"]').text()).toContain('90 jours offerts')
+    })
+
     it("le chargement l'emporte sur le libellé d'essai", () => {
       const wrapper = mount(PricingCard, { props: { cycle: 'MONTHLY', trialDays: 7, isLoading: true } })
       expect(wrapper.find('[data-test="pricing-card-subscribe-button"]').text()).toContain('Chargement')
