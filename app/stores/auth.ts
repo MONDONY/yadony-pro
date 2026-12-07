@@ -41,6 +41,8 @@ export const useAuthStore = defineStore('auth', {
   },
   actions: {
     setSession(token: string, user: AuthUser) {
+      // Un autre compte ne reprend pas la sonde « société » du précédent.
+      if (this.user?.id !== user.id) useCompanyStore().reset()
       this.idToken = token
       this.user = user
     },

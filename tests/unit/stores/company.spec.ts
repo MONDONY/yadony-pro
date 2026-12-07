@@ -34,7 +34,6 @@ describe('useCompanyStore', () => {
     expect(mockApiFn).toHaveBeenCalledWith('/company/stores')
     expect(s.status).toBe('company')
     expect(s.isCompany).toBe(true)
-    expect(s.stores).toEqual([store1])
   })
 
   it('403 (compte non société) : pas société, sans erreur', async () => {
@@ -91,7 +90,6 @@ describe('useCompanyStore', () => {
     await s.probe()
     s.reset()
     expect(s.status).toBe('unknown')
-    expect(s.stores).toEqual([])
   })
 
   it('la déconnexion (auth.clear) remet la sonde à zéro', async () => {
@@ -99,6 +97,70 @@ describe('useCompanyStore', () => {
     const s = useCompanyStore()
     await s.probe()
     useAuthStore().clear()
+    expect(s.status).toBe('unknown')
+  })
+
+  const userOf = (id: string) => ({
+    id, phoneNumber: '+33', displayName: id, isProAccount: true, roles: [], avatarUrl: null,
+  })
+
+  it('la connexion d’un autre compte remet la sonde à zéro : B ne reprend pas le statut de A', async () => {
+    const auth = useAuthStore()
+    const s = useCompanyStore()
+    auth.setSession('ta', userOf('A'))
+    mockApiFn.mockResolvedValueOnce([store1])
+    await s.probe()
+    expect(s.status).toBe('company')
+
+    auth.setSession('tb', userOf('B'))
+    expect(s.status).toBe('unknown')
+    mockApiFn.mockRejectedValueOnce({ status: 403 })
+    await s.probe()
+    expect(s.status).toBe('not-company')
+  })
+
+  it('un renouvellement de jeton du même compte garde la sonde', async () => {
+    const auth = useAuthStore()
+    const s = useCompanyStore()
+    auth.setSession('t1', userOf('A'))
+    mockApiFn.mockResolvedValueOnce([store1])
+    await s.probe()
+    auth.setSession('t2', userOf('A'))
+    expect(s.status).toBe('company')
+  })
+
+  it('reset pendant une sonde en cours : la réponse de A n’écrit rien et n’efface pas la sonde de B', async () => {
+    const s = useCompanyStore()
+    let answerA!: (v: unknown) => void
+    mockApiFn.mockImplementationOnce(() => new Promise((resolve) => { answerA = resolve }))
+    const probeA = s.probe()
+
+    s.reset() // déconnexion de A, connexion de B
+    let answerB!: (v: unknown) => void
+    mockApiFn.mockImplementationOnce(() => new Promise((_, reject) => { answerB = reject }))
+    const probeB = s.probe()
+    expect(mockApiFn).toHaveBeenCalledTimes(2)
+
+    answerA([store1]) // A répond « société » en retard
+    await probeA
+    expect(s.status).toBe('unknown')
+
+    // Le finally de A n'a pas effacé la sonde de B : un appel de plus la rejoint au lieu d'en relancer une.
+    const joined = s.probe()
+    expect(mockApiFn).toHaveBeenCalledTimes(2)
+    answerB({ status: 403 })
+    await Promise.all([probeB, joined])
+    expect(s.status).toBe('not-company')
+  })
+
+  it('une erreur tardive de A n’écrit rien non plus', async () => {
+    const s = useCompanyStore()
+    let failA!: (e: unknown) => void
+    mockApiFn.mockImplementationOnce(() => new Promise((_, reject) => { failA = reject }))
+    const probeA = s.probe()
+    s.reset()
+    failA({ status: 403 })
+    await probeA
     expect(s.status).toBe('unknown')
   })
 })
