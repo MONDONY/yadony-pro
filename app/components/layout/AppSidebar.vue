@@ -21,19 +21,28 @@ import {
   Repeat,
   X,
   LifeBuoy,
+  Store,
+  Users,
 } from 'lucide-vue-next'
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { useAuthStore } from '@/stores/auth'
+import { useCompanyStore } from '@/stores/company'
 import { useSidebar } from '@/composables/useSidebar'
 import NavItem from './NavItem.vue'
 
 const auth = useAuthStore()
+const company = useCompanyStore()
 const { isOpen, close } = useSidebar()
 const initials = computed(() =>
   auth.user?.displayName?.split(' ').map(p => p[0]).join('').slice(0, 2).toUpperCase() ?? '?',
 )
+
+// Le groupe « Société » n'apparaît que si le back répond à la sonde des magasins.
+onMounted(() => {
+  if (auth.isAuthenticated && auth.isProAccount) company.probe()
+})
 </script>
 
 <template>
@@ -149,6 +158,17 @@ const initials = computed(() =>
       <NavItem to="/parametres/abonnement" label="Abonnement">
         <template #icon><CreditCard class="w-4 h-4" /></template>
       </NavItem>
+      <template v-if="company.isCompany">
+        <p class="px-4 pt-4 pb-1 text-2xs font-semibold uppercase tracking-[0.12em] text-text-subtle" data-test="nav-societe-label">
+          Société
+        </p>
+        <NavItem to="/societe/magasins" label="Magasins">
+          <template #icon><Store class="w-4 h-4" /></template>
+        </NavItem>
+        <NavItem to="/societe/equipe" label="Équipe">
+          <template #icon><Users class="w-4 h-4" /></template>
+        </NavItem>
+      </template>
     </nav>
 
     <!-- CTA -->
