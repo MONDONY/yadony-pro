@@ -20,7 +20,7 @@ export default async function globalSetup() {
   const base = process.env.PLAYWRIGHT_BASE_URL ?? 'http://localhost:3000'
   const routes = [
     '/', '/login', '/cockpit', '/trajets', '/trajets/nouvelle-annonce', '/demandes',
-    '/upgrade', '/parametres/abonnement',
+    '/upgrade', '/parametres/abonnement', '/societe/magasins', '/societe/equipe',
   ]
   for (const route of routes) {
     await warmUp(`${base}${route}`)
