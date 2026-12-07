@@ -55,9 +55,10 @@ watch(
   },
 )
 
-// Quitter la page (navigation interne) : les gestes en attente partent avant de partir.
+// Quitter la page (navigation interne) : les gestes en attente partent avant de partir ; s'il en échoue, on demande.
 onBeforeRouteLeave(async () => {
-  await g.gestures.flush()
+  const failed = await g.gestures.flush()
+  if (failed > 0 && !window.confirm('Des gestes n’ont pas pu être envoyés. Quitter quand même ?')) return false
 })
 
 function onDetected(value: string) {

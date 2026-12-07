@@ -282,6 +282,31 @@ describe('page /guichet/[storeId]', () => {
     w.unmount()
   })
 
+  it('garde de sortie : un geste en échec demande confirmation, refusée la navigation est annulée', async () => {
+    svc.lookup.mockResolvedValue(found())
+    svc.receive.mockRejectedValue({ status: 403, data: { code: 'wrong-store' } })
+    const confirm = vi.fn().mockReturnValue(false)
+    window.confirm = confirm
+    const w = mountPage()
+    await flushPromises()
+    await scan(w, 'DON-1')
+    expect(await leaveGuards[0]!()).toBe(false)
+    expect(confirm).toHaveBeenCalledWith('Des gestes n’ont pas pu être envoyés. Quitter quand même ?')
+    confirm.mockReturnValue(true)
+    expect(await leaveGuards[0]!()).toBeUndefined()
+    w.unmount()
+  })
+
+  it('garde de sortie : sans échec, aucune confirmation', async () => {
+    const confirm = vi.fn()
+    window.confirm = confirm
+    const w = mountPage()
+    await flushPromises()
+    expect(await leaveGuards[0]!()).toBeUndefined()
+    expect(confirm).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
   it('journal indisponible (ancien back) : pas de section journal', async () => {
     svc.journal.mockResolvedValue(null)
     const w = mountPage()

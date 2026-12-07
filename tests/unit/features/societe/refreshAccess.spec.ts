@@ -7,6 +7,7 @@ vi.mock('@/composables/useApi', () => ({ useApi: () => mockApiFn, _resetApiInsta
 import { refreshStoreAccess } from '@/features/societe/lib/refreshAccess'
 import { useCompanyStore } from '@/stores/company'
 import { useGuichetStore } from '@/stores/guichet'
+import { useAuthStore } from '@/stores/auth'
 
 describe('refreshStoreAccess', () => {
   beforeEach(() => {
@@ -19,11 +20,14 @@ describe('refreshStoreAccess', () => {
   it('relit les magasins de la société et oublie l’accès du guichet', async () => {
     useCompanyStore().$patch({ status: 'company', stores: [{ id: 's1', name: 'Ancien', status: 'ACTIVE' } as never] })
     useGuichetStore().$patch({ loaded: true, stores: [{ storeId: 's1', storeName: 'Ancien', companyName: null, role: 'OWNER' }] })
-    mockApiFn.mockResolvedValue([{ id: 's1', name: 'Ancien', status: 'ACTIVE' }, { id: 's2', name: 'Nouveau', status: 'ACTIVE' }])
+    useAuthStore().setSession('t', { id: 'p1', phoneNumber: '+33', displayName: 'Awa', isProAccount: true, roles: [], avatarUrl: null })
+    mockApiFn.mockImplementation(async (path: string) =>
+      path === '/me/memberships' ? [] : [{ id: 's1', name: 'Ancien', status: 'ACTIVE' }, { id: 's2', name: 'Nouveau', status: 'ACTIVE' }])
     await refreshStoreAccess()
     expect(useCompanyStore().stores.map(s => s.id)).toEqual(['s1', 's2'])
-    expect(useGuichetStore().loaded).toBe(false)
-    expect(useGuichetStore().stores).toEqual([])
+    // Le guichet est rechargé aussitôt : les deux magasins sont de nouveau ouvrables.
+    await vi.waitFor(() => expect(useGuichetStore().loaded).toBe(true))
+    expect(useGuichetStore().stores.map(s => s.storeId)).toEqual(['s1', 's2'])
   })
 
   it('panne réseau : l’état connu est gardé', async () => {
@@ -55,5 +59,24 @@ describe('refreshStoreAccess', () => {
   it('sans Pinia actif : ne lève rien', async () => {
     setActivePinia(undefined as never)
     await expect(refreshStoreAccess()).resolves.toBeUndefined()
+  })
+
+  it('le menu montre de nouveau les liens Guichet après le rafraîchissement', async () => {
+    const { mount, flushPromises } = await import('@vue/test-utils')
+    const AppSidebar = (await import('@/components/layout/AppSidebar.vue')).default
+    useAuthStore().setSession('t', { id: 'p1', phoneNumber: '+33', displayName: 'Awa', isProAccount: true, roles: [], avatarUrl: null })
+    let stores = [{ id: 's1', name: 'Ancien', status: 'ACTIVE' }]
+    mockApiFn.mockImplementation(async (path: string) => (path === '/me/memberships' ? [] : stores))
+    const w = mount(AppSidebar, {
+      global: { stubs: { NuxtLink: { props: ['to'], template: '<a :href="to"><slot /></a>' }, ClientOnly: { template: '<div><slot /></div>' } } },
+    })
+    await flushPromises()
+    expect(w.get('a[href="/guichet/s1"]').text()).toBe('Guichet')
+    stores = [...stores, { id: 's2', name: 'Nouveau', status: 'ACTIVE' }]
+    await refreshStoreAccess()
+    await flushPromises()
+    // Le menu ne recharge le guichet qu'au montage : les liens ne doivent pas disparaître, ni rester périmés.
+    expect(w.get('a[href="/guichet/s1"]').text()).toBe('Guichet Ancien')
+    expect(w.get('a[href="/guichet/s2"]').text()).toBe('Guichet Nouveau')
   })
 })
