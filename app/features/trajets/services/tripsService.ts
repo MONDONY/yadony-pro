@@ -66,6 +66,10 @@ interface BackendAnnouncementResponse {
   /** Net voyageur des colis confirmés, dans la devise de l'annonce ; absent sur un serveur antérieur. */
   reservedNetAmount?: number | null
   senderNote: string | null
+  /** Colis hors Yadony : absents si la fonction est éteinte ou si le lecteur est hors équipe. */
+  externalParcelCount?: number | null
+  externalParcelKg?: number | string | null
+  reservedKg?: number | string | null
   acceptedContentTypes: string[]
   refusedTypes: string[]
   acceptedPaymentMethods: string[]
@@ -163,6 +167,9 @@ function mapBackendToTrip(a: BackendAnnouncementResponse): Trip {
     pendingBidCount: a.pendingBidCount,
     // Servi par le backend depuis dony-back #293 ; zéro tant qu'il ne l'est pas (et non un faux montant).
     reservedRevenueEuros: Number.isFinite(Number(a.reservedNetAmount)) && a.reservedNetAmount !== null && a.reservedNetAmount !== undefined ? Number(a.reservedNetAmount) : 0,
+    externalParcelCount: numberOrNull(a.externalParcelCount),
+    externalParcelKg: numberOrNull(a.externalParcelKg),
+    reservedKg: numberOrNull(a.reservedKg),
     createdAt: a.createdAt,
   }
 }
