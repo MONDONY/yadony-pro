@@ -3,9 +3,11 @@ import { ref, computed, onMounted } from 'vue'
 import { CheckCircle, Check, ShieldCheck, CreditCard, XCircle, Sparkles } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { useAuthStore } from '@/stores/auth'
+import { useCompanyStore } from '@/stores/company'
 import { useSubscription } from '@/features/abonnement/composables/useSubscription'
 import { refreshIfPendingActivation } from '@/features/abonnement/lib/refreshIfPendingActivation'
 import { PRO_OFFER, PRO_ITEM_ICONS } from '@/features/abonnement/lib/proOffer'
+import { trialDurationLabel } from '@/features/abonnement/lib/trialLabel'
 import PricingCard from '@/features/abonnement/components/PricingCard.vue'
 import type { BillingCycle } from '@/features/abonnement/types/index'
 
@@ -16,6 +18,7 @@ definePageMeta({ layout: 'landing' })
 
 const route = useRoute()
 const auth = useAuthStore()
+const company = useCompanyStore()
 const { subscription, actionLoading, error, subscribe, fetchSubscription } = useSubscription()
 
 // Retour de Stripe Checkout après paiement réussi (`?success=1`). Le webhook
@@ -38,6 +41,19 @@ const trialDays = computed(() => {
   return sub?.trialEligible && sub.trialDays ? sub.trialDays : null
 })
 
+/** Nature de l'essai, lue chez le back ; absente chez un back plus ancien (libellés en jours). */
+const trialKind = computed(() => (trialDays.value ? (subscription.value?.trialKind ?? null) : null))
+
+/** Durée dite au voyageur : « 3 mois » pour une société, « N jours » pour les autres. */
+const trialDuration = computed(() => (trialDays.value ? trialDurationLabel(trialDays.value, trialKind.value) : ''))
+
+/**
+ * Sans essai, la raison dépend du compte. Un voyageur ordinaire n'y a pas droit faute de trajet
+ * réalisé ; une société n'a aucune condition de trajet, elle n'en est privée que par un essai déjà
+ * pris. La sonde de société (lot 3c) ne part que dans ce cas : un compte qui a un essai n'en a pas besoin.
+ */
+const isCompany = computed(() => company.isCompany)
+
 onMounted(async () => {
   const isPendingActivation = await refreshIfPendingActivation(auth, route.query)
   if (isPendingActivation && auth.isProAccount) {
@@ -47,6 +63,9 @@ onMounted(async () => {
   // Un visiteur non connecté n'a pas d'abonnement à lire, et l'appel partirait en 401.
   if (auth.isAuthenticated) {
     await fetchSubscription()
+    if (!trialDays.value) {
+      await company.probe()
+    }
   }
 })
 
@@ -117,7 +136,7 @@ async function onSubscribe(cycle: BillingCycle) {
           data-test="upgrade-trial-badge"
         >
           <Sparkles class="h-3 w-3" aria-hidden="true" />
-          {{ trialDays }} jours d'essai, sans engagement
+          {{ trialDuration }} d'essai, sans engagement
         </span>
 
         <h1 class="font-display text-3xl font-bold text-text sm:text-4xl" style="text-wrap: balance">
@@ -134,8 +153,8 @@ async function onSubscribe(cycle: BillingCycle) {
       </p>
 
       <div class="stagger mt-10 grid gap-4 text-left sm:grid-cols-2" style="--i: 1" data-test="upgrade-pricing">
-        <PricingCard cycle="MONTHLY" :trial-days="trialDays" :is-loading="actionLoading" @subscribe="onSubscribe" />
-        <PricingCard cycle="YEARLY" featured :trial-days="trialDays" :is-loading="actionLoading" @subscribe="onSubscribe" />
+        <PricingCard cycle="MONTHLY" :trial-days="trialDays" :trial-kind="trialKind" :is-loading="actionLoading" @subscribe="onSubscribe" />
+        <PricingCard cycle="YEARLY" featured :trial-days="trialDays" :trial-kind="trialKind" :is-loading="actionLoading" @subscribe="onSubscribe" />
       </div>
 
       <p
@@ -144,8 +163,14 @@ async function onSubscribe(cycle: BillingCycle) {
         style="--i: 2"
         data-test="upgrade-trial-note"
       >
-        Rien n'est prélevé pendant les {{ trialDays }} premiers jours. Résilie avant la fin de l'essai et tu ne
-        paies rien.
+        <template v-if="trialKind === 'COMPANY'">
+          Ta carte est demandée au départ, mais rien n'est prélevé pendant l'essai de {{ trialDuration }}.
+          Résilie avant la fin de l'essai et tu ne paies rien.
+        </template>
+        <template v-else>
+          Rien n'est prélevé pendant les {{ trialDays }} premiers jours. Résilie avant la fin de l'essai et tu
+          ne paies rien.
+        </template>
       </p>
       <p
         v-else
@@ -153,8 +178,13 @@ async function onSubscribe(cycle: BillingCycle) {
         style="--i: 2"
         data-test="upgrade-no-trial-note"
       >
-        L'essai gratuit est réservé aux voyageurs ayant déjà réalisé un trajet avec l'application. Tu peux
-        t'abonner dès maintenant et résilier à tout moment.
+        <template v-if="isCompany">
+          L'essai gratuit n'est proposé qu'une fois par compte.
+        </template>
+        <template v-else>
+          L'essai gratuit est réservé aux voyageurs ayant déjà réalisé un trajet avec l'application.
+        </template>
+        Tu peux t'abonner dès maintenant et résilier à tout moment.
       </p>
 
       <section class="stagger mt-16" style="--i: 3" aria-labelledby="offre-pro" data-test="upgrade-offer">

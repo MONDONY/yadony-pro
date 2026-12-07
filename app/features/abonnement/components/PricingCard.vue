@@ -3,7 +3,8 @@
 import { computed } from 'vue'
 import { Sparkles } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
-import { SUBSCRIPTION_PRICING, type BillingCycle } from '@/features/abonnement/types/index'
+import { SUBSCRIPTION_PRICING, type BillingCycle, type TrialKind } from '@/features/abonnement/types/index'
+import { trialDurationLabel } from '@/features/abonnement/lib/trialLabel'
 
 const props = withDefaults(
   defineProps<{
@@ -12,17 +13,22 @@ const props = withDefaults(
     featured?: boolean
     /** Durée de l'essai auquel CET utilisateur a droit, ou `null` s'il n'y a pas droit. */
     trialDays?: number | null
+    /** Nature de l'essai : une société le voit en mois (« 3 mois »), les autres en jours. */
+    trialKind?: TrialKind | null
   }>(),
   {
     isLoading: false,
     featured: false,
     trialDays: null,
+    trialKind: null,
   },
 )
 
 const emit = defineEmits<{
   subscribe: [cycle: BillingCycle]
 }>()
+
+const trialDuration = computed(() => (props.trialDays ? trialDurationLabel(props.trialDays, props.trialKind) : ''))
 
 const plan = computed(() => SUBSCRIPTION_PRICING[props.cycle])
 
@@ -51,7 +57,7 @@ const savingsLabel = computed(() => {
  */
 const ctaLabel = computed(() => {
   if (props.isLoading) return 'Chargement…'
-  return props.trialDays ? `Commencer l'essai de ${props.trialDays} jours` : "S'abonner"
+  return props.trialDays ? `Commencer l'essai de ${trialDuration.value}` : "S'abonner"
 })
 
 function handleSubscribe(): void {
@@ -83,7 +89,7 @@ function handleSubscribe(): void {
     </p>
 
     <p v-if="trialDays" class="text-sm text-success mt-2" data-test="pricing-card-trial">
-      {{ trialDays }} jours offerts, puis {{ plan.label }}
+      {{ trialDuration }} offerts, puis {{ plan.label }}
     </p>
 
     <p v-if="savingsLabel" class="text-sm text-success mt-2" data-test="pricing-card-savings">
