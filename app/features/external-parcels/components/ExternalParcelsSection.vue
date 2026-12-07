@@ -5,6 +5,7 @@ import { Plus } from 'lucide-vue-next'
 import { SectionLabel } from '@/components/ui/section-label'
 import ExternalParcelRow from '@/features/external-parcels/components/ExternalParcelRow.vue'
 import ExternalConfirmDialog from '@/features/external-parcels/components/ExternalConfirmDialog.vue'
+import NewExternalParcelPanel from '@/features/external-parcels/components/NewExternalParcelPanel.vue'
 import { useTripExternalParcels } from '@/features/external-parcels/composables/useTripExternalParcels'
 import { canAddExternalParcel, isExternalParcelsOn } from '@/features/external-parcels/lib/rules'
 import { formatKg, formatNumber } from '@/features/external-parcels/lib/labels'
@@ -17,7 +18,7 @@ const props = defineProps<{ trip: Trip }>()
 const emit = defineEmits<{ changed: [] }>()
 
 const on = computed(() => isExternalParcelsOn(props.trip))
-const { parcels, status, actionError, busyId, load, act } = useTripExternalParcels(props.trip.id)
+const { parcels, status, actionError, busyId, load, add, act } = useTripExternalParcels(props.trip.id)
 
 onMounted(() => {
   if (on.value) void load()
@@ -54,6 +55,13 @@ const CONFIRM_COPY = {
 async function run(parcelId: string, action: 'deliver' | 'return' | 'cancel') {
   const ok = await act(parcelId, action)
   if (ok) emit('changed')
+}
+
+/** Colis enregistré : en tête de liste, panneau refermé, kilos relus par le parent. */
+function onCreated(parcel: ExternalParcel) {
+  add(parcel)
+  panelOpen.value = false
+  emit('changed')
 }
 
 async function onConfirm() {
@@ -136,6 +144,13 @@ async function onConfirm() {
         </tbody>
       </table>
     </div>
+
+    <NewExternalParcelPanel
+      v-if="panelOpen"
+      :trip-id="trip.id"
+      @close="panelOpen = false"
+      @created="onCreated"
+    />
 
     <ExternalConfirmDialog
       v-if="pending"

@@ -16,6 +16,11 @@ vi.mock('@/features/external-parcels/services/externalParcelsService', async (or
   externalParcelsService: () => svc,
 }))
 
+vi.mock('@/features/trajets/services/configService', () => ({
+  configService: () => ({ fetchContentCategories: async () => [] }),
+}))
+
+import NewExternalParcelPanel from '@/features/external-parcels/components/NewExternalParcelPanel.vue'
 import ExternalParcelsSection from '@/features/external-parcels/components/ExternalParcelsSection.vue'
 
 function trip(over: Partial<Trip> = {}): Trip {
@@ -209,5 +214,29 @@ describe('ExternalParcelsSection', () => {
     svc.listForTrip.mockResolvedValue([])
     expect((await mountSection(trip())).find('[data-test="btn-new-external-parcel"]').exists()).toBe(true)
     expect((await mountSection(trip({ status: 'COMPLETED' }))).find('[data-test="btn-new-external-parcel"]').exists()).toBe(false)
+  })
+
+  it('« Nouveau colis » ouvre le panneau ; le colis créé arrive en tête et le parent est prévenu', async () => {
+    svc.listForTrip.mockResolvedValue([parcel('a', 'WITH_TRAVELER')])
+    const w = await mountSection(trip())
+    expect(w.find('[data-test="ext-panel"]').exists()).toBe(false)
+    await w.get('[data-test="btn-new-external-parcel"]').trigger('click')
+    expect(w.find('[data-test="ext-panel"]').exists()).toBe(true)
+    w.findComponent(NewExternalParcelPanel).vm.$emit('created', parcel('n', 'WITH_TRAVELER'))
+    await flushPromises()
+    expect(w.find('[data-test="ext-panel"]').exists()).toBe(false)
+    const rows = w.findAll('[data-test^="external-row-"]')
+    expect(rows.map((r) => r.attributes('data-test'))).toEqual(['external-row-n', 'external-row-a'])
+    expect(w.emitted('changed')).toHaveLength(1)
+  })
+
+  it('le panneau se ferme sans rien créer', async () => {
+    svc.listForTrip.mockResolvedValue([])
+    const w = await mountSection(trip())
+    await w.get('[data-test="btn-new-external-parcel"]').trigger('click')
+    w.findComponent(NewExternalParcelPanel).vm.$emit('close')
+    await flushPromises()
+    expect(w.find('[data-test="ext-panel"]').exists()).toBe(false)
+    expect(w.emitted('changed')).toBeUndefined()
   })
 })

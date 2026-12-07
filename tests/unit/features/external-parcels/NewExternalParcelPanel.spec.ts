@@ -1,0 +1,325 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
+import type { ExternalParcel } from '@/features/external-parcels/types'
+
+const svc = {
+  listForTrip: vi.fn(),
+  uploadPhoto: vi.fn(),
+  create: vi.fn(),
+  share: vi.fn(),
+  transition: vi.fn(),
+}
+const fetchContentCategories = vi.fn()
+
+vi.mock('@/features/external-parcels/services/externalParcelsService', async (orig) => ({
+  ...(await orig<typeof import('@/features/external-parcels/services/externalParcelsService')>()),
+  externalParcelsService: () => svc,
+}))
+vi.mock('@/features/trajets/services/configService', () => ({
+  configService: () => ({ fetchContentCategories }),
+}))
+
+import NewExternalParcelPanel from '@/features/external-parcels/components/NewExternalParcelPanel.vue'
+
+const CATEGORIES = [
+  { code: 'CLOTHES', label: 'Vêtements', emoji: '' },
+  { code: 'FOOD', label: 'Nourriture', emoji: '' },
+]
+
+function created(over: Partial<ExternalParcel> = {}): ExternalParcel {
+  return {
+    id: 'p1', announcementId: 't1', trackingNumber: 'N1', status: 'WITH_TRAVELER', weightKg: 12.5,
+    contentCategory: 'Vêtements', photoUrl: null, senderName: 'Awa Diop', senderPhone: '+33612345678',
+    recipientName: 'Moussa Diop', recipientPhone: '+221771234567', createdAt: '2026-12-01T00:00:00',
+    arrivedAt: null, deliveredAt: null, ...over,
+  }
+}
+
+function photo(name = 'colis.jpg', type = 'image/jpeg', size = 2000) {
+  const f = new File(['x'], name, { type })
+  Object.defineProperty(f, 'size', { value: size })
+  return f
+}
+
+async function choosePhoto(w: VueWrapper, file: File) {
+  const input = w.get('[data-test="ext-photo-input"]')
+  Object.defineProperty(input.element, 'files', { value: [file], configurable: true })
+  await input.trigger('change')
+  await flushPromises()
+}
+
+async function fillText(w: VueWrapper) {
+  await w.get('[data-test="ext-weight"]').setValue('12,5')
+  await w.get('[data-test="ext-category"]').setValue('Vêtements')
+  await w.get('[data-test="ext-sender-name"]').setValue('Awa Diop')
+  await w.get('[data-test="ext-sender-phone"]').setValue('06 12 34 56 78')
+  await w.get('[data-test="ext-recipient-name"]').setValue('Moussa Diop')
+  await w.get('[data-test="ext-recipient-phone"]').setValue('+221 77 123 45 67')
+}
+
+async function fillAll(w: VueWrapper) {
+  await choosePhoto(w, photo())
+  await fillText(w)
+}
+
+async function mountPanel() {
+  const w = mount(NewExternalParcelPanel, {
+    props: { tripId: 't1' },
+    global: { stubs: { teleport: true } },
+  })
+  await flushPromises()
+  return w
+}
+
+describe('NewExternalParcelPanel', () => {
+  beforeEach(() => {
+    vi.resetAllMocks()
+    fetchContentCategories.mockResolvedValue(CATEGORIES)
+    svc.uploadPhoto.mockResolvedValue('external/t1/1.jpg')
+    svc.create.mockResolvedValue(created())
+  })
+
+  it('affiche le titre, les champs et la mention sous le bouton', async () => {
+    const w = await mountPanel()
+    expect(w.text()).toContain('Nouveau colis hors Yadony')
+    expect(w.text()).toContain('Déposer une photo')
+    expect(w.get('[data-test="ext-submit"]').text()).toBe('Enregistrer le colis')
+    expect(w.text()).toContain('Ensuite : WhatsApp, SMS depuis votre téléphone, ou copier le lien.')
+    expect(w.text()).not.toMatch(/€|prix|commission|code de retrait/i)
+  })
+
+  it('la photo part dès qu\'elle est choisie, avec un indicateur pendant l\'envoi', async () => {
+    let release!: (k: string) => void
+    svc.uploadPhoto.mockReturnValue(new Promise<string>((r) => { release = r }))
+    const w = await mountPanel()
+    const file = photo()
+    const input = w.get('[data-test="ext-photo-input"]')
+    Object.defineProperty(input.element, 'files', { value: [file], configurable: true })
+    await input.trigger('change')
+    expect(svc.uploadPhoto).toHaveBeenCalledWith('t1', file)
+    expect(w.find('[data-test="ext-photo-uploading"]').exists()).toBe(true)
+    expect(w.get('[data-test="ext-submit"]').attributes('disabled')).toBeDefined()
+    release('external/t1/1.jpg')
+    await flushPromises()
+    expect(w.find('[data-test="ext-photo-uploading"]').exists()).toBe(false)
+    expect(w.find('[data-test="ext-photo-ready"]').text()).toContain('colis.jpg')
+  })
+
+  it('une photo glissée dans la zone est envoyée aussi', async () => {
+    const w = await mountPanel()
+    const file = photo('glisse.png', 'image/png')
+    await w.get('[data-test="ext-photo-zone"]').trigger('drop', { dataTransfer: { files: [file] } })
+    await flushPromises()
+    expect(svc.uploadPhoto).toHaveBeenCalledWith('t1', file)
+  })
+
+  it('photo trop lourde : message, aucun appel', async () => {
+    const w = await mountPanel()
+    await choosePhoto(w, photo('gros.jpg', 'image/jpeg', 11 * 1024 * 1024))
+    expect(svc.uploadPhoto).not.toHaveBeenCalled()
+    expect(w.get('[data-test="ext-photo-error"]').text()).toContain('10 Mo')
+  })
+
+  it('mauvais format : message, aucun appel ; HEIC accepté', async () => {
+    const w = await mountPanel()
+    await choosePhoto(w, photo('doc.pdf', 'application/pdf'))
+    expect(svc.uploadPhoto).not.toHaveBeenCalled()
+    expect(w.get('[data-test="ext-photo-error"]').text()).toContain('JPEG, PNG ou HEIC')
+    await choosePhoto(w, photo('IMG_1.HEIC', ''))
+    expect(svc.uploadPhoto).toHaveBeenCalledTimes(1)
+    expect(w.find('[data-test="ext-photo-error"]').exists()).toBe(false)
+  })
+
+  it('échec d\'envoi de la photo : message et nouvel essai possible', async () => {
+    svc.uploadPhoto.mockRejectedValueOnce({ status: 500 })
+    const w = await mountPanel()
+    await choosePhoto(w, photo())
+    expect(w.get('[data-test="ext-photo-error"]').text()).toContain("Envoi de la photo impossible")
+    await choosePhoto(w, photo())
+    expect(w.find('[data-test="ext-photo-error"]').exists()).toBe(false)
+    expect(w.find('[data-test="ext-photo-ready"]').exists()).toBe(true)
+  })
+
+  it('formulaire vide : une erreur sous chaque champ, aucun appel', async () => {
+    const w = await mountPanel()
+    await w.get('[data-test="ext-form"]').trigger('submit')
+    expect(w.find('[data-test="ext-photo-error"]').exists()).toBe(true)
+    for (const key of ['weight', 'category', 'sender-name', 'sender-phone', 'recipient-name', 'recipient-phone']) {
+      expect(w.find(`[data-test="ext-field-${key}"] [data-test="field-error"]`).exists(), key).toBe(true)
+    }
+    expect(svc.create).not.toHaveBeenCalled()
+  })
+
+  it.each(['0', 'abc', '0,05', '10000'])('poids « %s » refusé', async (raw) => {
+    const w = await mountPanel()
+    await fillAll(w)
+    await w.get('[data-test="ext-weight"]').setValue(raw)
+    await w.get('[data-test="ext-form"]').trigger('submit')
+    await flushPromises()
+    expect(w.find('[data-test="ext-field-weight"] [data-test="field-error"]').exists()).toBe(true)
+    expect(svc.create).not.toHaveBeenCalled()
+  })
+
+  it('noms trop longs refusés (80 caractères) et nature (40)', async () => {
+    fetchContentCategories.mockRejectedValue(new Error('x'))
+    const w = await mountPanel()
+    await fillAll(w)
+    await w.get('[data-test="ext-sender-name"]').setValue('a'.repeat(81))
+    await w.get('[data-test="ext-category"]').setValue('b'.repeat(41))
+    await w.get('[data-test="ext-form"]').trigger('submit')
+    expect(w.find('[data-test="ext-field-sender-name"] [data-test="field-error"]').text()).toContain('80')
+    expect(w.find('[data-test="ext-field-category"] [data-test="field-error"]').text()).toContain('40')
+    expect(svc.create).not.toHaveBeenCalled()
+  })
+
+  it('numéro invalide refusé avant l\'appel', async () => {
+    const w = await mountPanel()
+    await fillAll(w)
+    await w.get('[data-test="ext-sender-phone"]').setValue('12')
+    await w.get('[data-test="ext-form"]').trigger('submit')
+    expect(w.get('[data-test="ext-field-sender-phone"] [data-test="field-error"]').text()).toContain('invalide')
+    expect(w.find('[data-test="ext-field-recipient-phone"] [data-test="field-error"]').exists()).toBe(false)
+    expect(svc.create).not.toHaveBeenCalled()
+  })
+
+  it('succès : poids avec virgule, téléphones en E.164, émet created', async () => {
+    const w = await mountPanel()
+    await fillAll(w)
+    await w.get('[data-test="ext-form"]').trigger('submit')
+    await flushPromises()
+    expect(svc.create).toHaveBeenCalledWith('t1', {
+      photoKey: 'external/t1/1.jpg',
+      weightKg: 12.5,
+      contentCategory: 'Vêtements',
+      senderName: 'Awa Diop',
+      senderPhone: '+33612345678',
+      recipientName: 'Moussa Diop',
+      recipientPhone: '+221771234567',
+    })
+    expect(w.emitted('created')?.[0]).toEqual([created()])
+  })
+
+  it('le sélecteur d\'indicatif impose le pays du numéro saisi sans indicatif', async () => {
+    const w = await mountPanel()
+    await fillAll(w)
+    const recipient = w.get('[data-test="ext-field-recipient-phone"]')
+    await recipient.get('button[aria-haspopup="listbox"]').trigger('click')
+    const sn = recipient.findAll('li[role="option"]').find((li) => li.text().includes('Sénégal'))!
+    await sn.trigger('click')
+    await w.get('[data-test="ext-recipient-phone"]').setValue('77 123 45 67')
+    await w.get('[data-test="ext-form"]').trigger('submit')
+    await flushPromises()
+    expect(svc.create.mock.calls[0]![1].recipientPhone).toBe('+221771234567')
+  })
+
+  it('422 weight-exceeds-capacity : « Il reste 4,5 kg », saisie et photo conservées', async () => {
+    svc.create.mockRejectedValueOnce({ status: 422, data: { code: 'weight-exceeds-capacity', remainingKg: 4.5 } })
+    const w = await mountPanel()
+    await fillAll(w)
+    await w.get('[data-test="ext-form"]').trigger('submit')
+    await flushPromises()
+    expect(w.get('[data-test="ext-field-weight"] [data-test="field-error"]').text()).toBe('Il reste 4,5 kg sur ce trajet')
+    expect((w.get('[data-test="ext-weight"]').element as HTMLInputElement).value).toBe('12,5')
+    expect((w.get('[data-test="ext-sender-name"]').element as HTMLInputElement).value).toBe('Awa Diop')
+    expect(w.find('[data-test="ext-photo-ready"]').exists()).toBe(true)
+    expect(w.emitted('created')).toBeUndefined()
+
+    // Nouvel essai avec un poids plus faible : même photo, aucun nouvel envoi.
+    await w.get('[data-test="ext-weight"]').setValue('4')
+    await w.get('[data-test="ext-form"]').trigger('submit')
+    await flushPromises()
+    expect(svc.uploadPhoto).toHaveBeenCalledTimes(1)
+    expect(svc.create).toHaveBeenCalledTimes(2)
+    expect(svc.create.mock.calls[1]![1]).toMatchObject({ photoKey: 'external/t1/1.jpg', weightKg: 4 })
+    expect(w.emitted('created')).toHaveLength(1)
+  })
+
+  it('422 weight-exceeds-capacity sans extension : message générique sous le poids', async () => {
+    svc.create.mockRejectedValueOnce({ status: 422, data: { code: 'weight-exceeds-capacity' } })
+    const w = await mountPanel()
+    await fillAll(w)
+    await w.get('[data-test="ext-form"]').trigger('submit')
+    await flushPromises()
+    expect(w.get('[data-test="ext-field-weight"] [data-test="field-error"]').text()).toBe('Ce poids dépasse la place restante sur ce trajet')
+  })
+
+  it('422 invalid-phone : erreur sur les deux téléphones', async () => {
+    svc.create.mockRejectedValueOnce({ status: 422, data: { code: 'invalid-phone' } })
+    const w = await mountPanel()
+    await fillAll(w)
+    await w.get('[data-test="ext-form"]').trigger('submit')
+    await flushPromises()
+    expect(w.find('[data-test="ext-field-sender-phone"] [data-test="field-error"]').exists()).toBe(true)
+    expect(w.find('[data-test="ext-field-recipient-phone"] [data-test="field-error"]').exists()).toBe(true)
+  })
+
+  it.each([
+    ['external-parcel-trip-not-eligible', 'Ce trajet ne peut pas recevoir de colis hors Yadony.'],
+    ['external-parcel-trip-limit', 'Ce trajet a atteint 50 colis hors Yadony.'],
+    ['something-else', "Impossible d'enregistrer le colis. Réessayez."],
+  ])('422 %s : message du formulaire', async (code, message) => {
+    svc.create.mockRejectedValueOnce({ status: 422, data: { code } })
+    const w = await mountPanel()
+    await fillAll(w)
+    await w.get('[data-test="ext-form"]').trigger('submit')
+    await flushPromises()
+    expect(w.get('[data-test="ext-form-error"]').text()).toBe(message)
+  })
+
+  it('422 invalid-photo-key : la photo est à renvoyer', async () => {
+    svc.create.mockRejectedValueOnce({ status: 422, data: { code: 'invalid-photo-key' } })
+    const w = await mountPanel()
+    await fillAll(w)
+    await w.get('[data-test="ext-form"]').trigger('submit')
+    await flushPromises()
+    expect(w.find('[data-test="ext-photo-ready"]').exists()).toBe(false)
+    expect(w.get('[data-test="ext-photo-error"]').text()).toContain('photo')
+  })
+
+  it('422 invalid-content-category : erreur sous la nature', async () => {
+    svc.create.mockRejectedValueOnce({ status: 422, data: { code: 'invalid-content-category' } })
+    const w = await mountPanel()
+    await fillAll(w)
+    await w.get('[data-test="ext-form"]').trigger('submit')
+    await flushPromises()
+    expect(w.get('[data-test="ext-field-category"] [data-test="field-error"]').text()).toContain('nature')
+  })
+
+  it('double clic sur « Enregistrer le colis » : une seule création', async () => {
+    let release!: (p: ExternalParcel) => void
+    svc.create.mockReturnValue(new Promise<ExternalParcel>((r) => { release = r }))
+    const w = await mountPanel()
+    await fillAll(w)
+    const form = w.get('[data-test="ext-form"]')
+    await form.trigger('submit')
+    await form.trigger('submit')
+    expect(svc.create).toHaveBeenCalledTimes(1)
+    expect(w.get('[data-test="ext-submit"]').attributes('disabled')).toBeDefined()
+    release(created())
+    await flushPromises()
+    expect(w.emitted('created')).toHaveLength(1)
+  })
+
+  it('catégories indisponibles : saisie libre de la nature', async () => {
+    fetchContentCategories.mockRejectedValue(new Error('x'))
+    const w = await mountPanel()
+    expect(w.get('[data-test="ext-category"]').element.tagName).toBe('INPUT')
+    await fillAll(w)
+    await w.get('[data-test="ext-form"]').trigger('submit')
+    await flushPromises()
+    expect(svc.create).toHaveBeenCalledTimes(1)
+  })
+
+  it('catégories chargées : liste déroulante des natures', async () => {
+    const w = await mountPanel()
+    const select = w.get('[data-test="ext-category"]')
+    expect(select.element.tagName).toBe('SELECT')
+    expect(select.findAll('option').map((o) => o.text())).toEqual(['Choisir', 'Vêtements', 'Nourriture'])
+  })
+
+  it('fermer : émet close', async () => {
+    const w = await mountPanel()
+    await w.get('[data-test="ext-panel-close"]').trigger('click')
+    expect(w.emitted('close')).toHaveLength(1)
+  })
+})
