@@ -21,7 +21,7 @@ export function useInviteLink() {
       created.value = await inviteLinksService().createInviteLink({ role, storeId })
       return created.value
     } catch (e) {
-      created.value = null
+      // Un lien déjà créé reste affiché : il ne se relit pas, un échec ne doit pas le faire disparaître.
       error.value = societeErrorMessage(e, 'Le lien n’a pas pu être créé. Veuillez réessayer.')
       return null
     } finally {

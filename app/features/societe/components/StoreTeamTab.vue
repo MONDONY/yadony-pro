@@ -1,19 +1,18 @@
 <script setup lang="ts">
-import { ref } from 'vue'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Users } from 'lucide-vue-next'
-import ConfirmDialog from '@/features/societe/components/ConfirmDialog.vue'
-import { STATUS_LABEL, STATUS_VARIANT, memberInitials, memberName } from '@/features/societe/lib/members'
+import MemberActions from '@/features/societe/components/MemberActions.vue'
+import { memberInitials, memberName, statusLabel, statusVariant } from '@/features/societe/lib/members'
 import { formatDateTime } from '@/features/societe/lib/format'
 import type { CompanyMember, Store } from '@/features/societe/types/index'
 
 defineProps<{
   members: CompanyMember[]
   otherStores: Store[]
-  lastPass: Record<string, string | null>
+  /** Date de la dernière étape faite par chaque magasinier accepté, par lien d'équipe. */
+  lastActivity: Record<string, string | null>
   busy?: boolean
 }>()
 const emit = defineEmits<{
@@ -22,20 +21,6 @@ const emit = defineEmits<{
   reject: [linkId: string]
   'change-store': [linkId: string, storeId: string]
 }>()
-
-const toRemove = ref<CompanyMember | null>(null)
-
-function onRemove() {
-  if (!toRemove.value) return
-  emit('remove', toRemove.value.id)
-  toRemove.value = null
-}
-
-function onChangeStore(linkId: string, event: Event) {
-  const select = event.target as HTMLSelectElement
-  if (select.value) emit('change-store', linkId, select.value)
-  select.value = ''
-}
 </script>
 
 <template>
@@ -52,7 +37,7 @@ function onChangeStore(linkId: string, event: Event) {
         <tr class="border-b border-border text-xs text-text-muted">
           <th class="py-2 pr-3 font-medium">Magasinier</th>
           <th class="py-2 pr-3 font-medium">Statut</th>
-          <th class="py-2 pr-3 font-medium">Dernier passage</th>
+          <th class="py-2 pr-3 font-medium">Dernière activité</th>
           <th class="py-2 text-right font-medium">Actions</th>
         </tr>
       </thead>
@@ -65,54 +50,31 @@ function onChangeStore(linkId: string, event: Event) {
               </Avatar>
               <div>
                 <p class="font-medium text-text">{{ memberName(m) }}</p>
-                <p class="text-xs text-text-muted">@{{ m.username }}</p>
+                <p v-if="m.username" class="text-xs text-text-muted">@{{ m.username }}</p>
               </div>
             </div>
           </td>
           <td class="py-3 pr-3">
-            <Badge :variant="STATUS_VARIANT[m.status]" size="sm">{{ STATUS_LABEL[m.status] }}</Badge>
+            <Badge :variant="statusVariant(m.status)" size="sm">{{ statusLabel(m.status) }}</Badge>
           </td>
           <td class="py-3 pr-3 text-text-muted" :data-test="`team-last-${m.id}`">
-            {{ m.status === 'ACCEPTED' ? formatDateTime(lastPass[m.id]) : '-' }}
+            {{ m.status === 'ACCEPTED' ? formatDateTime(lastActivity[m.id]) : '-' }}
           </td>
           <td class="py-3 text-right">
-            <div class="flex flex-wrap items-center justify-end gap-2">
-              <template v-if="m.status === 'PENDING_CONFIRMATION'">
-                <Button size="sm" :disabled="busy" :data-test="`team-confirm-${m.id}`" @click="emit('confirm', m.id)">Confirmer</Button>
-                <Button size="sm" variant="outline" :disabled="busy" :data-test="`team-reject-${m.id}`" @click="emit('reject', m.id)">Refuser</Button>
-              </template>
-              <template v-else-if="m.status === 'INVITED'">
-                <Button size="sm" variant="outline" :disabled="busy" :data-test="`team-cancel-${m.id}`" @click="emit('remove', m.id)">Annuler</Button>
-              </template>
-              <template v-else-if="m.status === 'ACCEPTED'">
-                <select
-                  v-if="otherStores.length"
-                  class="h-8 rounded-input border border-border-strong bg-surface px-2 text-xs text-text"
-                  aria-label="Changer de magasin"
-                  :disabled="busy"
-                  :data-test="`team-change-${m.id}`"
-                  @change="onChangeStore(m.id, $event)"
-                >
-                  <option value="">Changer de magasin</option>
-                  <option v-for="s in otherStores" :key="s.id" :value="s.id">{{ s.name }}</option>
-                </select>
-                <Button size="sm" variant="outline" :disabled="busy" :data-test="`team-remove-${m.id}`" @click="toRemove = m">Retirer</Button>
-              </template>
-            </div>
+            <MemberActions
+              :member="m"
+              :other-stores="otherStores"
+              :busy="busy"
+              test-prefix="team"
+              @remove="emit('remove', $event)"
+              @confirm="emit('confirm', $event)"
+              @reject="emit('reject', $event)"
+              @change-store="(link, store) => emit('change-store', link, store)"
+            />
           </td>
         </tr>
       </tbody>
     </table>
 
-    <ConfirmDialog
-      v-if="toRemove"
-      :title="`Retirer ${memberName(toRemove)} ?`"
-      confirm-label="Retirer"
-      danger
-      @confirm="onRemove"
-      @cancel="toRemove = null"
-    >
-      <p>Cette personne ne pourra plus recevoir ni remettre de colis pour ce magasin. Vous pourrez l’inviter de nouveau plus tard.</p>
-    </ConfirmDialog>
   </div>
 </template>

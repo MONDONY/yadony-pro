@@ -1,12 +1,10 @@
 <script setup lang="ts">
-import { ref } from 'vue'
 import { Users } from 'lucide-vue-next'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { EmptyState } from '@/components/ui/empty-state'
-import ConfirmDialog from '@/features/societe/components/ConfirmDialog.vue'
-import { ROLE_LABEL, STATUS_LABEL, STATUS_VARIANT, memberInitials, memberName } from '@/features/societe/lib/members'
+import MemberActions from '@/features/societe/components/MemberActions.vue'
+import { ROLE_LABEL, memberInitials, memberName, statusLabel, statusVariant } from '@/features/societe/lib/members'
 import type { CompanyMember, MemberRole, Store } from '@/features/societe/types/index'
 
 defineProps<{
@@ -23,20 +21,6 @@ const emit = defineEmits<{
   'change-store': [linkId: string, storeId: string]
   activity: [member: CompanyMember]
 }>()
-
-const toRemove = ref<CompanyMember | null>(null)
-
-function onRemove() {
-  if (!toRemove.value) return
-  emit('remove', toRemove.value.id)
-  toRemove.value = null
-}
-
-function onChangeStore(linkId: string, event: Event) {
-  const select = event.target as HTMLSelectElement
-  if (select.value) emit('change-store', linkId, select.value)
-  select.value = ''
-}
 </script>
 
 <template>
@@ -68,57 +52,32 @@ function onChangeStore(linkId: string, event: Event) {
                 </Avatar>
                 <div>
                   <p class="font-medium text-text">{{ memberName(m) }}</p>
-                  <p class="text-xs text-text-muted">@{{ m.username }}</p>
+                  <p v-if="m.username" class="text-xs text-text-muted">@{{ m.username }}</p>
                 </div>
               </div>
             </td>
             <td v-if="role === 'ALL'" class="py-3 pr-3 text-text-muted" :data-test="`member-role-${m.id}`">{{ ROLE_LABEL[m.role] }}</td>
             <td v-if="role !== 'TRAVELER'" class="py-3 pr-3 text-text-muted" :data-test="`member-store-${m.id}`">{{ m.storeName ?? '-' }}</td>
             <td class="py-3 pr-3">
-              <Badge :variant="STATUS_VARIANT[m.status]" size="sm" :data-test="`member-status-${m.id}`">{{ STATUS_LABEL[m.status] }}</Badge>
+              <Badge :variant="statusVariant(m.status)" size="sm" :data-test="`member-status-${m.id}`">{{ statusLabel(m.status) }}</Badge>
             </td>
             <td class="py-3 text-right">
-              <div class="flex flex-wrap items-center justify-end gap-2">
-                <template v-if="m.status === 'PENDING_CONFIRMATION'">
-                  <Button size="sm" :disabled="busy" :data-test="`member-confirm-${m.id}`" @click="emit('confirm', m.id)">Confirmer</Button>
-                  <Button size="sm" variant="outline" :disabled="busy" :data-test="`member-reject-${m.id}`" @click="emit('reject', m.id)">Refuser</Button>
-                </template>
-                <template v-else-if="m.status === 'INVITED'">
-                  <Button size="sm" variant="outline" :disabled="busy" :data-test="`member-cancel-${m.id}`" @click="emit('remove', m.id)">Annuler</Button>
-                </template>
-                <template v-else-if="m.status === 'ACCEPTED'">
-                  <Button size="sm" variant="ghost" :data-test="`member-activity-${m.id}`" @click="emit('activity', m)">Activité</Button>
-                  <select
-                    v-if="role === 'STOREKEEPER' && stores.length > 1"
-                    class="h-8 rounded-input border border-border-strong bg-surface px-2 text-xs text-text"
-                    aria-label="Changer de magasin"
-                    :disabled="busy"
-                    :data-test="`member-change-${m.id}`"
-                    @change="onChangeStore(m.id, $event)"
-                  >
-                    <option value="">Changer de magasin</option>
-                    <option v-for="s in stores.filter(x => x.id !== m.storeId)" :key="s.id" :value="s.id">{{ s.name }}</option>
-                  </select>
-                  <Button size="sm" variant="outline" :disabled="busy" :data-test="`member-remove-${m.id}`" @click="toRemove = m">Retirer</Button>
-                </template>
-              </div>
+              <MemberActions
+                :member="m"
+                :other-stores="stores.filter(s => s.id !== m.storeId)"
+                :busy="busy"
+                test-prefix="member"
+                show-activity
+                @remove="emit('remove', $event)"
+                @confirm="emit('confirm', $event)"
+                @reject="emit('reject', $event)"
+                @change-store="(link, store) => emit('change-store', link, store)"
+                @activity="emit('activity', $event)"
+              />
             </td>
           </tr>
         </tbody>
       </table>
     </div>
-
-    <ConfirmDialog
-      v-if="toRemove"
-      :title="`Retirer ${memberName(toRemove)} ?`"
-      confirm-label="Retirer"
-      danger
-      @confirm="onRemove"
-      @cancel="toRemove = null"
-    >
-      <p v-if="toRemove.role === 'TRAVELER'">Cette personne ne pourra plus porter de colis sur vos trajets.</p>
-      <p v-else>Cette personne ne pourra plus recevoir ni remettre de colis pour votre magasin.</p>
-      <p>Vous pourrez l’inviter de nouveau, après un délai.</p>
-    </ConfirmDialog>
   </div>
 </template>

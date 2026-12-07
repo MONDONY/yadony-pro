@@ -5,6 +5,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { EmptyState } from '@/components/ui/empty-state'
+import TabsBar from '@/features/societe/components/TabsBar.vue'
 import PaginationControls from '@/components/ui/PaginationControls.vue'
 import { useStoreParcels } from '@/features/societe/composables/useStoreParcels'
 import { parcelStatusLabel } from '@/features/societe/lib/parcels'
@@ -27,20 +28,15 @@ onMounted(load)
 <template>
   <div class="space-y-4" data-test="store-parcels-tab">
     <div class="flex flex-wrap items-center gap-3">
-      <div class="flex gap-1" role="tablist">
-        <button
-          v-for="t in TABS"
-          :key="t.key"
-          type="button"
-          role="tab"
-          :aria-selected="tab === t.key"
-          :data-test="`parcels-tab-${t.key}`"
-          :class="['rounded-btn px-3 py-1.5 text-sm font-medium', tab === t.key ? 'bg-primary text-on-primary' : 'text-text-muted hover:bg-surface-el']"
-          @click="setTab(t.key)"
-        >
-          {{ t.label }}
-        </button>
-      </div>
+      <TabsBar
+        :model-value="tab"
+        :tabs="TABS"
+        id-prefix="parcels"
+        aria-label="Colis du magasin"
+        variant="pill"
+        test-prefix="parcels-tab-"
+        @update:model-value="(k) => setTab(k as ParcelTab)"
+      />
       <form class="ml-auto flex items-center gap-2" role="search" @submit.prevent="search">
         <Input v-model="q" placeholder="Numéro de suivi, contenu…" class="w-56" aria-label="Rechercher un colis" data-test="parcels-search" />
         <Button type="submit" variant="outline" size="icon" aria-label="Rechercher" data-test="parcels-search-submit">
@@ -49,6 +45,7 @@ onMounted(load)
       </form>
     </div>
 
+    <div id="parcels-panel" role="tabpanel" :aria-labelledby="`parcels-tab-${tab}`" class="space-y-4">
     <p v-if="error" class="text-sm text-danger" role="alert" data-test="parcels-error">{{ error }}</p>
     <p v-else-if="isLoading" class="text-sm text-text-muted" data-test="parcels-loading">Chargement…</p>
     <EmptyState
@@ -94,6 +91,7 @@ onMounted(load)
         :page-size="pageSize"
         @go-to-page="goToPage"
       />
+    </div>
     </div>
   </div>
 </template>

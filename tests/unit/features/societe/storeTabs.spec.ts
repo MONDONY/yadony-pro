@@ -6,6 +6,7 @@ vi.mock('@/features/societe/services/storesService', () => ({ storesService: () 
 const createInviteLink = vi.fn()
 vi.mock('@/features/societe/services/inviteLinksService', () => ({ inviteLinksService: () => ({ createInviteLink }) }))
 
+import { formatDateTime } from '@/features/societe/lib/format'
 import StoreTeamTab from '@/features/societe/components/StoreTeamTab.vue'
 import StoreParcelsTab from '@/features/societe/components/StoreParcelsTab.vue'
 import StoreLinksTab from '@/features/societe/components/StoreLinksTab.vue'
@@ -21,39 +22,66 @@ const otherStores = [{ id: 's2', name: 'Part-Dieu' }] as never
 
 describe('StoreTeamTab', () => {
   it('vide : message', () => {
-    const w = mount(StoreTeamTab, { props: { members: [], otherStores: [], lastPass: {} } })
+    const w = mount(StoreTeamTab, { props: { members: [], otherStores: [], lastActivity: {} } })
     expect(w.find('[data-test="team-empty"]').exists()).toBe(true)
   })
 
-  it('statuts, dernier passage et actions propres à chaque statut', async () => {
+  it('statuts, dernière activité et actions propres à chaque statut', async () => {
     const w = mount(StoreTeamTab, {
       props: {
         members: [member('a', 'ACCEPTED', { firstName: 'Awa' }), member('b', 'INVITED'), member('c', 'PENDING_CONFIRMATION')] as never,
         otherStores,
-        lastPass: { a: '2026-12-06T10:30:00' },
+        lastActivity: { a: '2026-12-06T10:30:00' },
       },
     })
     expect(w.get('[data-test="team-row-a"]').text()).toContain('Awa')
     expect(w.get('[data-test="team-row-a"]').text()).toContain('Acceptée')
-    expect(w.get('[data-test="team-last-a"]').text()).toBe('06/12/2026 10:30')
+    expect(w.get('[data-test="team-last-a"]').text()).toBe(formatDateTime('2026-12-06T10:30:00'))
     expect(w.get('[data-test="team-last-b"]').text()).toBe('-')
     expect(w.find('[data-test="team-cancel-b"]').exists()).toBe(true)
     expect(w.find('[data-test="team-confirm-c"]').exists()).toBe(true)
     expect(w.find('[data-test="team-reject-c"]').exists()).toBe(true)
     expect(w.find('[data-test="team-remove-b"]').exists()).toBe(false)
 
-    await w.get('[data-test="team-cancel-b"]').trigger('click')
+    expect(w.text()).toContain('Dernière activité')
+    expect(w.text()).not.toContain('Dernier passage')
+
     await w.get('[data-test="team-confirm-c"]').trigger('click')
-    await w.get('[data-test="team-reject-c"]').trigger('click')
-    expect(w.emitted('remove')![0]).toEqual(['b'])
     expect(w.emitted('confirm')![0]).toEqual(['c'])
+
+    // Annuler et Refuser passent par une confirmation qui annonce le délai de réinvitation.
+    await w.get('[data-test="team-cancel-b"]').trigger('click')
+    expect(w.emitted('remove')).toBeUndefined()
+    expect(w.get('[data-test="confirm-body"]').text()).toContain('Vous ne pourrez pas réinviter cette personne avant 7 jours.')
+    await w.get('[data-test="confirm-ok"]').trigger('click')
+    expect(w.emitted('remove')![0]).toEqual(['b'])
+
+    await w.get('[data-test="team-reject-c"]').trigger('click')
+    expect(w.emitted('reject')).toBeUndefined()
+    await w.get('[data-test="confirm-ok"]').trigger('click')
     expect(w.emitted('reject')![0]).toEqual(['c'])
   })
 
+  it('Changer de magasin aussi pour une invitation sans réponse et un lien à confirmer', async () => {
+    const w = mount(StoreTeamTab, {
+      props: { members: [member('b', 'INVITED'), member('c', 'PENDING_CONFIRMATION')] as never, otherStores, lastActivity: {} },
+    })
+    await w.get('[data-test="team-change-b"]').setValue('s2')
+    await w.get('[data-test="team-change-c"]').setValue('s2')
+    expect(w.emitted('change-store')).toEqual([['b', 's2'], ['c', 's2']])
+  })
+
+  it('pseudo nul : repli « Utilisateur »', () => {
+    const w = mount(StoreTeamTab, { props: { members: [member('a', 'ACCEPTED', { username: null })] as never, otherStores: [], lastActivity: {} } })
+    expect(w.get('[data-test="team-row-a"]').text()).toContain('Utilisateur')
+    expect(w.get('[data-test="team-row-a"]').text()).not.toContain('@')
+  })
+
   it('Retirer demande confirmation avant d’émettre', async () => {
-    const w = mount(StoreTeamTab, { props: { members: [member('a', 'ACCEPTED')] as never, otherStores: [], lastPass: {} } })
+    const w = mount(StoreTeamTab, { props: { members: [member('a', 'ACCEPTED')] as never, otherStores: [], lastActivity: {} } })
     await w.get('[data-test="team-remove-a"]').trigger('click')
     expect(w.get('[data-test="confirm-title"]').text()).toContain('Retirer usera')
+    expect(w.get('[data-test="confirm-body"]').text()).toContain('recevoir ni remettre de colis')
     expect(w.emitted('remove')).toBeUndefined()
     await w.get('[data-test="confirm-cancel"]').trigger('click')
     expect(w.find('[data-test="confirm-dialog"]').exists()).toBe(false)
@@ -63,14 +91,14 @@ describe('StoreTeamTab', () => {
   })
 
   it('Changer de magasin émet le lien et le magasin choisi ; sans autre magasin, pas de liste', async () => {
-    const w = mount(StoreTeamTab, { props: { members: [member('a', 'ACCEPTED')] as never, otherStores, lastPass: {} } })
+    const w = mount(StoreTeamTab, { props: { members: [member('a', 'ACCEPTED')] as never, otherStores, lastActivity: {} } })
     const select = w.get('[data-test="team-change-a"]')
     await select.setValue('s2')
     expect(w.emitted('change-store')![0]).toEqual(['a', 's2'])
     await select.setValue('')
     expect(w.emitted('change-store')).toHaveLength(1)
 
-    const alone = mount(StoreTeamTab, { props: { members: [member('a', 'ACCEPTED')] as never, otherStores: [], lastPass: {} } })
+    const alone = mount(StoreTeamTab, { props: { members: [member('a', 'ACCEPTED')] as never, otherStores: [], lastActivity: {} } })
     expect(alone.find('[data-test="team-change-a"]').exists()).toBe(false)
   })
 })
@@ -213,7 +241,7 @@ describe('StoreSettingsTab', () => {
     const w = mount(StoreSettingsTab, { props: { store, archiveSummary: null }, global: { stubs } })
     await w.get('[data-test="archive-start"]').trigger('click')
     expect(w.emitted('ask-archive')).toHaveLength(1)
-    await w.setProps({ archiveSummary: { keepers: 2, parcels: 3 } })
+    await w.setProps({ archiveSummary: { keepers: 2, parcels: 3, atLeast: false } })
     const text = w.get('[data-test="archive-summary"]').text()
     expect(text).toContain('2 magasiniers seront retirés')
     expect(text).toContain('3 colis sont à recevoir ou à livrer')
@@ -225,16 +253,20 @@ describe('StoreSettingsTab', () => {
 
   it('singulier, aucun, décompte illisible et refus 409 affiché', async () => {
     const w = mount(StoreSettingsTab, {
-      props: { store, archiveSummary: { keepers: 1, parcels: 1 }, archiveError: 'Ce magasin est le départ ou l’arrivée d’un trajet en cours.' },
+      props: { store, archiveSummary: { keepers: 1, parcels: 1, atLeast: false }, archiveError: 'Ce magasin est le départ ou l’arrivée d’un trajet en cours.' },
       global: { stubs },
     })
     expect(w.get('[data-test="archive-summary"]').text()).toContain('1 magasinier sera retiré')
     expect(w.get('[data-test="archive-summary"]').text()).toContain('1 colis est à recevoir')
     expect(w.get('[data-test="confirm-error"]').text()).toContain('trajet en cours')
-    await w.setProps({ archiveSummary: { keepers: 0, parcels: 0 }, archiveError: null })
+    await w.setProps({ archiveSummary: { keepers: 0, parcels: 0, atLeast: false }, archiveError: null })
     expect(w.get('[data-test="archive-summary"]').text()).toContain('Aucun magasinier')
     expect(w.get('[data-test="archive-summary"]').text()).toContain('Aucun colis')
-    await w.setProps({ archiveSummary: { keepers: 0, parcels: null } })
+    await w.setProps({ archiveSummary: { keepers: 3, parcels: 100, atLeast: true } })
+    expect(w.get('[data-test="archive-summary"]').text()).toContain('Au moins 100 colis sont à recevoir ou à livrer')
+    expect(w.get('[data-test="confirm-body"]').text()).toContain('L’archivage peut être refusé si un trajet non terminé')
+    expect(w.get('[data-test="confirm-body"]').text()).not.toContain('ne peut pas être archivé')
+    await w.setProps({ archiveSummary: { keepers: 0, parcels: null, atLeast: false } })
     expect(w.get('[data-test="archive-summary"]').text()).toContain('pas pu être comptés')
   })
 })

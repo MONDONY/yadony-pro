@@ -63,11 +63,11 @@ function plural(n: number, one: string, many: string): string {
         <template v-else>Aucun magasinier n’est rattaché à ce magasin.</template>
         <template v-if="archiveSummary.parcels === null"> Les colis en cours dans ce magasin n’ont pas pu être comptés.</template>
         <template v-else-if="archiveSummary.parcels > 0">
-          {{ plural(archiveSummary.parcels, 'colis est', 'colis sont') }} à recevoir ou à livrer ici.
+          {{ archiveSummary.atLeast ? 'Au moins ' : '' }}{{ plural(archiveSummary.parcels, 'colis est', 'colis sont') }} à recevoir ou à livrer ici.
         </template>
         <template v-else> Aucun colis n’est à recevoir ou à livrer ici.</template>
       </p>
-      <p>Le magasin ne peut pas être archivé tant qu’un trajet non terminé part de ce magasin ou y arrive.</p>
+      <p>L’archivage peut être refusé si un trajet non terminé part de ce magasin ou y arrive.</p>
     </ConfirmDialog>
   </div>
 </template>

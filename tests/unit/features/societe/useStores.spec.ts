@@ -32,7 +32,6 @@ describe('useStores', () => {
     listMembers.mockResolvedValue([
       member({ id: 'a', status: 'ACCEPTED' }),
       member({ id: 'b', status: 'INVITED' }),
-      member({ id: 'c', status: 'REMOVED' }),
       member({ id: 'd', role: 'TRAVELER', storeId: null }),
       member({ id: 'e', storeId: 's2' }),
     ])

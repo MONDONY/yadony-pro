@@ -2,15 +2,19 @@ import { computed, ref } from 'vue'
 import { storesService } from '@/features/societe/services/storesService'
 import { membersService } from '@/features/societe/services/membersService'
 import { inviteLinksService } from '@/features/societe/services/inviteLinksService'
-import { isLive } from '@/features/societe/lib/members'
-import { problemCode, societeErrorMessage, storeFieldFor } from '@/features/societe/lib/errors'
+import { STORE_GONE, problemCode, societeErrorMessage, storeFieldFor } from '@/features/societe/lib/errors'
 import type { CompanyMember, InviteLink, Store, StoreInput } from '@/features/societe/types/index'
 
 export interface ArchiveSummary {
   keepers: number
-  /** Colis à recevoir et à livrer ; nul si le décompte n'a pas pu être lu. */
+  /** Colis distincts à recevoir ou à livrer ; nul si le décompte n'a pas pu être lu. */
   parcels: number | null
+  /** Vrai si une liste dépasse la page lue : le nombre est alors un minimum. */
+  atLeast: boolean
 }
+
+/** Colis lus par liste pour compter ceux que l'archivage touche (page maximale du back). */
+const ARCHIVE_COUNT_PAGE = 100
 
 /** Fiche d'un magasin : magasin, magasiniers, liens d'invitation, dernier passage, réglages et archivage. */
 export function useStoreDetail(storeId: string) {
@@ -18,8 +22,8 @@ export function useStoreDetail(storeId: string) {
   const stores = ref<Store[]>([])
   const members = ref<CompanyMember[]>([])
   const links = ref<InviteLink[]>([])
-  /** Dernier passage (date de la dernière étape) par lien d'équipe. */
-  const lastPass = ref<Record<string, string | null>>({})
+  /** Dernière activité (date de la dernière étape) par lien d'équipe. */
+  const lastActivity = ref<Record<string, string | null>>({})
   const isLoading = ref(false)
   const error = ref<string | null>(null)
   const notFound = ref(false)
@@ -33,11 +37,11 @@ export function useStoreDetail(storeId: string) {
   const archived = ref(false)
 
   const keepers = computed(() =>
-    members.value.filter(m => m.role === 'STOREKEEPER' && m.storeId === storeId && isLive(m.status)),
+    members.value.filter(m => m.role === 'STOREKEEPER' && m.storeId === storeId),
   )
   const otherStores = computed(() => stores.value.filter(s => s.id !== storeId))
 
-  async function loadLastPass(): Promise<void> {
+  async function loadLastActivity(): Promise<void> {
     const accepted = keepers.value.filter(m => m.status === 'ACCEPTED')
     const results = await Promise.allSettled(
       accepted.map(m => membersService().memberActivity(m.id, 0, 1)),
@@ -47,7 +51,7 @@ export function useStoreDetail(storeId: string) {
       const r = results[i]!
       next[m.id] = r.status === 'fulfilled' ? (r.value.content[0]?.scannedAt ?? null) : null
     })
-    lastPass.value = next
+    lastActivity.value = next
   }
 
   async function refreshTeam(): Promise<void> {
@@ -57,7 +61,7 @@ export function useStoreDetail(storeId: string) {
     ])
     members.value = team
     links.value = active.filter(l => l.storeId === storeId)
-    await loadLastPass()
+    await loadLastActivity()
   }
 
   async function load(): Promise<void> {
@@ -87,13 +91,19 @@ export function useStoreDetail(storeId: string) {
   }
 
   /** Lance une action de la fiche : refus affiché, magasin disparu = retour à la liste, sinon équipe relue. */
-  async function act(fn: () => Promise<unknown>, fallback: string): Promise<boolean> {
+  async function act(
+    fn: () => Promise<unknown>,
+    fallback: string,
+    overrides: Record<string, string> = {},
+  ): Promise<boolean> {
     busy.value = true
     actionError.value = null
     try {
       await fn()
     } catch (e) {
-      if (problemCode(e) === 'store-not-found') notFound.value = true
+      const code = problemCode(e)
+      if (code && overrides[code]) actionError.value = overrides[code]
+      else if (code === 'store-not-found') notFound.value = true
       else actionError.value = societeErrorMessage(e, fallback)
       busy.value = false
       return false
@@ -113,8 +123,16 @@ export function useStoreDetail(storeId: string) {
     act(() => membersService().confirmMember(linkId), 'Impossible de confirmer cette personne.')
   const rejectMember = (linkId: string) =>
     act(() => membersService().rejectMember(linkId), 'Impossible de refuser cette personne.')
-  const changeMemberStore = (linkId: string, targetStoreId: string) =>
-    act(() => membersService().changeMemberStore(linkId, targetStoreId), 'Impossible de changer le magasin.')
+  // Ici `store-not-found` vise le magasin choisi comme cible, pas celui de la fiche : on reste sur la fiche.
+  async function changeMemberStore(linkId: string, targetStoreId: string): Promise<boolean> {
+    const ok = await act(
+      () => membersService().changeMemberStore(linkId, targetStoreId),
+      'Impossible de changer le magasin.',
+      { 'store-not-found': STORE_GONE },
+    )
+    if (!ok) await storesService().listStores().then((list) => { stores.value = list }).catch(() => {})
+    return ok
+  }
   const revokeLink = (linkId: string) =>
     act(() => inviteLinksService().revokeInviteLink(linkId), 'Impossible de révoquer ce lien.')
 
@@ -142,20 +160,26 @@ export function useStoreDetail(storeId: string) {
     }
   }
 
-  /** Prépare la confirmation d'archivage : combien de magasiniers et de colis sont concernés. */
+  /**
+   * Prépare la confirmation d'archivage : combien de magasiniers et de colis sont concernés. Un colis peut figurer
+   * dans « À recevoir » et dans « À livrer » : on compte les numéros distincts, pas la somme des deux listes.
+   */
   async function askArchive(): Promise<void> {
     archiveError.value = null
     let parcels: number | null = null
+    let atLeast = false
     try {
-      const [toReceive, toDeliver] = await Promise.all([
-        storesService().listStoreParcels(storeId, { tab: 'TO_RECEIVE', page: 0, size: 1 }),
-        storesService().listStoreParcels(storeId, { tab: 'TO_DELIVER', page: 0, size: 1 }),
+      const pages = await Promise.all([
+        storesService().listStoreParcels(storeId, { tab: 'TO_RECEIVE', page: 0, size: ARCHIVE_COUNT_PAGE }),
+        storesService().listStoreParcels(storeId, { tab: 'TO_DELIVER', page: 0, size: ARCHIVE_COUNT_PAGE }),
       ])
-      parcels = toReceive.totalElements + toDeliver.totalElements
+      const ids = new Set(pages.flatMap(p => p.content.map(c => c.bidId)))
+      parcels = ids.size
+      atLeast = pages.some(p => p.totalElements > p.content.length)
     } catch {
       parcels = null
     }
-    archiveSummary.value = { keepers: keepers.value.length, parcels }
+    archiveSummary.value = { keepers: keepers.value.length, parcels, atLeast }
   }
 
   function cancelArchive(): void {
@@ -182,7 +206,7 @@ export function useStoreDetail(storeId: string) {
   }
 
   return {
-    store, stores, otherStores, members, keepers, links, lastPass,
+    store, stores, otherStores, members, keepers, links, lastActivity,
     isLoading, error, notFound, actionError, busy,
     saveError, saveFieldErrors, saved,
     archiveSummary, archiveError, archived,

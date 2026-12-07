@@ -28,7 +28,6 @@ beforeEach(() => {
   s.listMembers.mockResolvedValue([
     m('t1', 'ACCEPTED'),
     m('t2', 'INVITED'),
-    m('t3', 'REMOVED'),
     m('k1', 'ACCEPTED', { role: 'STOREKEEPER', storeId: 's1', storeName: 'Belleville' }),
     m('k2', 'PENDING_CONFIRMATION', { role: 'STOREKEEPER', storeId: 's1', storeName: 'Belleville' }),
   ])
@@ -46,17 +45,40 @@ async function mountPage() {
 }
 
 describe('page /societe/equipe', () => {
-  it('onglets avec compteurs : voyageurs et magasiniers vivants, invitations + liens', async () => {
+  it('onglets avec compteurs : voyageurs, magasiniers, invitations + liens', async () => {
     const w = await mountPage()
     expect(w.get('[data-test="team-count-travelers"]').text()).toBe('2')
     expect(w.get('[data-test="team-count-storekeepers"]').text()).toBe('2')
     expect(w.get('[data-test="team-count-invitations"]').text()).toBe('3') // INVITED + PENDING + 1 lien
   })
 
-  it('Voyageurs : les vivants d’abord, l’historique ensuite', async () => {
+  it('Voyageurs : les voyageurs de l’équipe, dans l’ordre du back', async () => {
     const w = await mountPage()
     const ids = w.findAll('[data-test^="member-row-"]').map(r => r.attributes('data-test'))
-    expect(ids).toEqual(['member-row-t1', 'member-row-t2', 'member-row-t3'])
+    expect(ids).toEqual(['member-row-t1', 'member-row-t2'])
+  })
+
+  it('onglets accessibles : tablist, aria-controls, panneau étiqueté, flèches gauche et droite', async () => {
+    const w = await mountPage()
+    expect(w.get('[role="tablist"]').attributes('aria-label')).toBe('Équipe')
+    const tab = w.get('[data-test="team-tab-travelers"]')
+    expect(tab.attributes('role')).toBe('tab')
+    expect(tab.attributes('aria-selected')).toBe('true')
+    expect(tab.attributes('aria-controls')).toBe('team-panel')
+    expect(w.get('#team-panel').attributes('role')).toBe('tabpanel')
+    expect(w.get('#team-panel').attributes('aria-labelledby')).toBe('team-tab-travelers')
+
+    await tab.trigger('keydown', { key: 'ArrowRight' })
+    await flushPromises()
+    expect(w.get('[data-test="team-tab-storekeepers"]').attributes('aria-selected')).toBe('true')
+    expect(w.get('#team-panel').attributes('aria-labelledby')).toBe('team-tab-storekeepers')
+    await w.get('[data-test="team-tab-storekeepers"]').trigger('keydown', { key: 'ArrowLeft' })
+    await flushPromises()
+    expect(w.get('[data-test="team-tab-travelers"]').attributes('aria-selected')).toBe('true')
+    // Boucle : flèche gauche sur le premier onglet va au dernier.
+    await w.get('[data-test="team-tab-travelers"]').trigger('keydown', { key: 'ArrowLeft' })
+    await flushPromises()
+    expect(w.get('[data-test="team-tab-invitations"]').attributes('aria-selected')).toBe('true')
   })
 
   it('Magasiniers : avec leur magasin', async () => {
@@ -114,6 +136,8 @@ describe('page /societe/equipe', () => {
     expect(s.confirmMember).toHaveBeenCalledWith('k2')
     expect(s.listMembers).toHaveBeenCalledTimes(1)
     await w.get('[data-test="member-reject-k2"]').trigger('click')
+    expect(s.rejectMember).not.toHaveBeenCalled() // confirmation d'abord
+    await w.get('[data-test="confirm-ok"]').trigger('click')
     await flushPromises()
     expect(s.rejectMember).toHaveBeenCalledWith('k2')
   })
@@ -132,6 +156,7 @@ describe('page /societe/equipe', () => {
     s.changeMemberStore.mockResolvedValue(undefined)
     const w = await mountPage()
     await w.get('[data-test="member-cancel-t2"]').trigger('click')
+    await w.get('[data-test="confirm-ok"]').trigger('click')
     await flushPromises()
     expect(s.removeMember).toHaveBeenCalledWith('t2')
     await w.get('[data-test="team-tab-storekeepers"]').trigger('click')
@@ -164,17 +189,22 @@ describe('page /societe/equipe', () => {
     expect(w.find('[data-test="invite-dialog"]').exists()).toBe(false)
   })
 
-  it('arrivée avec ?inviter=1&magasin=… : modale ouverte sur Magasinier et ce magasin', async () => {
+  it('le paramètre ?inviter=1 n’ouvre plus rien : la modale ne s’ouvre que par le bouton', async () => {
     route.query = { inviter: '1', magasin: 's2' }
     const w = await mountPage()
-    expect((w.get('[data-test="role-STOREKEEPER"]').element as HTMLInputElement).checked).toBe(true)
-    expect((w.get('[data-test="invite-store-select"]').element as HTMLSelectElement).value).toBe('s2')
+    expect(w.find('[data-test="invite-dialog"]').exists()).toBe(false)
+    await w.get('[data-test="invite-open"]').trigger('click')
+    expect((w.get('[data-test="role-TRAVELER"]').element as HTMLInputElement).checked).toBe(true)
   })
 
-  it('arrivée avec ?inviter=1 seul : modale ouverte sur Voyageur', async () => {
-    route.query = { inviter: '1' }
+  it('changer de magasin vers un magasin disparu : message neutre, la page reste', async () => {
+    s.changeMemberStore.mockRejectedValue({ status: 404, data: { code: 'store-not-found' } })
     const w = await mountPage()
-    expect((w.get('[data-test="role-TRAVELER"]').element as HTMLInputElement).checked).toBe(true)
+    await w.get('[data-test="team-tab-storekeepers"]').trigger('click')
+    await w.get('[data-test="member-change-k1"]').setValue('s2')
+    await flushPromises()
+    expect(w.get('[data-test="team-action-error"]').text()).toBe('Ce magasin n’est plus disponible.')
+    expect(w.find('[data-test="team-tab-storekeepers"]').exists()).toBe(true)
   })
 
   it('erreur de chargement : message', async () => {

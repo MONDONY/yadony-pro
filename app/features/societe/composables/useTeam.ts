@@ -2,8 +2,7 @@ import { computed, ref } from 'vue'
 import { storesService } from '@/features/societe/services/storesService'
 import { membersService } from '@/features/societe/services/membersService'
 import { inviteLinksService } from '@/features/societe/services/inviteLinksService'
-import { isLive } from '@/features/societe/lib/members'
-import { societeErrorMessage } from '@/features/societe/lib/errors'
+import { STORE_GONE, problemCode, societeErrorMessage } from '@/features/societe/lib/errors'
 import type { CompanyMember, InviteLink, Store } from '@/features/societe/types/index'
 
 export type TeamTab = 'travelers' | 'storekeepers' | 'invitations'
@@ -37,17 +36,15 @@ export function useTeam() {
     }
   }
 
-  const byLiveFirst = (a: CompanyMember, b: CompanyMember) => Number(isLive(b.status)) - Number(isLive(a.status))
-
-  const travelers = computed(() => members.value.filter(m => m.role === 'TRAVELER').sort(byLiveFirst))
-  const storekeepers = computed(() => members.value.filter(m => m.role === 'STOREKEEPER').sort(byLiveFirst))
+  const travelers = computed(() => members.value.filter(m => m.role === 'TRAVELER'))
+  const storekeepers = computed(() => members.value.filter(m => m.role === 'STOREKEEPER'))
   const pendingMembers = computed(() =>
     members.value.filter(m => m.status === 'INVITED' || m.status === 'PENDING_CONFIRMATION'),
   )
 
   const counts = computed<Record<TeamTab, number>>(() => ({
-    travelers: travelers.value.filter(m => isLive(m.status)).length,
-    storekeepers: storekeepers.value.filter(m => isLive(m.status)).length,
+    travelers: travelers.value.length,
+    storekeepers: storekeepers.value.length,
     invitations: pendingMembers.value.length + links.value.length,
   }))
 
@@ -58,7 +55,7 @@ export function useTeam() {
     unusedLinks: links.value.length,
   }))
 
-  async function act(fn: () => Promise<unknown>, fallback: string): Promise<boolean> {
+  async function act(fn: () => Promise<unknown>, fallback: string, overrides: Record<string, string> = {}): Promise<boolean> {
     busy.value = true
     actionError.value = null
     try {
@@ -66,7 +63,8 @@ export function useTeam() {
       await load()
       return true
     } catch (e) {
-      actionError.value = societeErrorMessage(e, fallback)
+      const code = problemCode(e)
+      actionError.value = (code && overrides[code]) || societeErrorMessage(e, fallback)
       return false
     } finally {
       busy.value = false
@@ -76,8 +74,16 @@ export function useTeam() {
   const removeMember = (id: string) => act(() => membersService().removeMember(id), 'Impossible de retirer cette personne.')
   const confirmMember = (id: string) => act(() => membersService().confirmMember(id), 'Impossible de confirmer cette personne.')
   const rejectMember = (id: string) => act(() => membersService().rejectMember(id), 'Impossible de refuser cette personne.')
-  const changeMemberStore = (id: string, storeId: string) =>
-    act(() => membersService().changeMemberStore(id, storeId), 'Impossible de changer le magasin.')
+  async function changeMemberStore(id: string, storeId: string): Promise<boolean> {
+    // 404 store-not-found : c'est le magasin cible qui a disparu, pas une page de l'équipe.
+    const ok = await act(
+      () => membersService().changeMemberStore(id, storeId),
+      'Impossible de changer le magasin.',
+      { 'store-not-found': STORE_GONE },
+    )
+    if (!ok) await storesService().listStores().then((list) => { stores.value = list }).catch(() => {})
+    return ok
+  }
   const revokeLink = (id: string) => act(() => inviteLinksService().revokeInviteLink(id), 'Impossible de révoquer ce lien.')
 
   return {

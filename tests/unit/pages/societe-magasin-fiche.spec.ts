@@ -132,7 +132,9 @@ describe('page /societe/magasins/[id]', () => {
   })
 
   it('archiver : la confirmation cite magasiniers et colis, puis retour à la liste', async () => {
-    s.listStoreParcels.mockResolvedValue({ ...emptyPage, totalElements: 2 })
+    s.listStoreParcels
+      .mockResolvedValueOnce({ ...emptyPage, content: [{ bidId: 'p1' }, { bidId: 'p2' }], totalElements: 2 })
+      .mockResolvedValueOnce({ ...emptyPage, content: [{ bidId: 'p2' }, { bidId: 'p3' }], totalElements: 2 })
     s.archiveStore.mockResolvedValue(undefined)
     const w = await mountPage()
     await w.get('[data-test="detail-edit"]').trigger('click')
@@ -140,7 +142,7 @@ describe('page /societe/magasins/[id]', () => {
     await flushPromises()
     const text = w.get('[data-test="archive-summary"]').text()
     expect(text).toContain('2 magasiniers seront retirés')
-    expect(text).toContain('4 colis sont à recevoir ou à livrer')
+    expect(text).toContain('3 colis sont à recevoir ou à livrer')
     await w.get('[data-test="confirm-ok"]').trigger('click')
     await flushPromises()
     expect(s.archiveStore).toHaveBeenCalledWith('s1')
@@ -174,6 +176,24 @@ describe('page /societe/magasins/[id]', () => {
     expect(w.get('[data-test="settings-saved"]').exists()).toBe(true)
   })
 
+  it('changer de magasin vers un magasin disparu : message sur la fiche, sans quitter', async () => {
+    s.changeMemberStore.mockRejectedValue({ status: 404, data: { code: 'store-not-found' } })
+    const w = await mountPage()
+    await w.get('[data-test="team-change-a"]').setValue('s2')
+    await flushPromises()
+    expect(w.get('[data-test="detail-action-error"]').text()).toBe('Ce magasin n’est plus disponible.')
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it('onglets accessibles : flèche droite passe de Équipe à Colis', async () => {
+    const w = await mountPage()
+    expect(w.get('#detail-panel').attributes('aria-labelledby')).toBe('detail-tab-team')
+    await w.get('[data-test="detail-tab-team"]').trigger('keydown', { key: 'ArrowRight' })
+    await flushPromises()
+    expect(w.get('[data-test="detail-tab-parcels"]').attributes('aria-selected')).toBe('true')
+    expect(w.find('[data-test="store-parcels-tab"]').exists()).toBe(true)
+  })
+
   it('liens : révoquer appelle le back', async () => {
     s.listInviteLinks.mockResolvedValue([{ id: 'k1', role: 'STOREKEEPER', storeId: 's1', storeName: 'B', createdAt: '2026-12-07T09:00:00Z', expiresAt: '2026-12-10T09:00:00Z' }])
     s.revokeInviteLink.mockResolvedValue(undefined)
@@ -200,6 +220,7 @@ describe('page /societe/magasins/[id]', () => {
     s.changeMemberStore.mockResolvedValue(undefined)
     const w = await mountPage()
     await w.get('[data-test="team-reject-b"]').trigger('click')
+    await w.get('[data-test="confirm-ok"]').trigger('click')
     await flushPromises()
     await w.get('[data-test="team-change-a"]').setValue('s2')
     await flushPromises()

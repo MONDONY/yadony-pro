@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, onMounted, ref } from 'vue'
 import { UserPlus } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Card, CardBody } from '@/components/ui/card'
 import { SectionLabel } from '@/components/ui/section-label'
 import { useTeam, type TeamTab } from '@/features/societe/composables/useTeam'
+import TabsBar from '@/features/societe/components/TabsBar.vue'
 import MembersTable from '@/features/societe/components/MembersTable.vue'
 import ActiveLinksList from '@/features/societe/components/ActiveLinksList.vue'
 import InviteMemberDialog from '@/features/societe/components/InviteMemberDialog.vue'
@@ -18,20 +18,15 @@ definePageMeta({
   pageSubtitle: 'Voyageurs, magasiniers et invitations',
 })
 
-const route = useRoute()
 const team = useTeam()
 
 const tab = ref<TeamTab>('travelers')
-const TABS: { key: TeamTab; label: string }[] = [
-  { key: 'travelers', label: 'Voyageurs' },
-  { key: 'storekeepers', label: 'Magasiniers' },
-  { key: 'invitations', label: 'Invitations' },
-]
-
-// Arrivée depuis la fiche d'un magasin (?inviter=1&magasin=<id>) : la modale s'ouvre déjà réglée.
-const fromStore = route.query.inviter === '1' ? String(route.query.magasin ?? '') : ''
-const showInvite = ref(route.query.inviter === '1')
-const initialRole = fromStore ? 'STOREKEEPER' : 'TRAVELER'
+const tabs = computed(() => [
+  { key: 'travelers', label: 'Voyageurs', count: team.counts.value.travelers },
+  { key: 'storekeepers', label: 'Magasiniers', count: team.counts.value.storekeepers },
+  { key: 'invitations', label: 'Invitations', count: team.counts.value.invitations },
+])
+const showInvite = ref(false)
 const activityOf = ref<CompanyMember | null>(null)
 
 onMounted(team.load)
@@ -65,25 +60,19 @@ onMounted(team.load)
     <p v-if="team.error.value" class="text-sm text-danger" role="alert" data-test="team-error">{{ team.error.value }}</p>
     <p v-if="team.actionError.value" class="text-sm text-danger" role="alert" data-test="team-action-error">{{ team.actionError.value }}</p>
 
-    <div class="flex gap-1 border-b border-border" role="tablist">
-      <button
-        v-for="t in TABS"
-        :key="t.key"
-        type="button"
-        role="tab"
-        :aria-selected="tab === t.key"
-        :data-test="`team-tab-${t.key}`"
-        :class="['-mb-px flex items-center gap-2 border-b-2 px-4 py-2 text-sm font-medium', tab === t.key ? 'border-primary text-primary' : 'border-transparent text-text-muted hover:text-text']"
-        @click="tab = t.key"
-      >
-        {{ t.label }}
-        <span class="rounded-full bg-surface-el px-2 py-0.5 font-mono text-xs tabular-nums text-text-muted" :data-test="`team-count-${t.key}`">{{ team.counts.value[t.key] }}</span>
-      </button>
-    </div>
+    <TabsBar
+      :model-value="tab"
+      :tabs="tabs"
+      id-prefix="team"
+      aria-label="Équipe"
+      test-prefix="team-tab-"
+      count-test-prefix="team-count-"
+      @update:model-value="(k) => (tab = k as TeamTab)"
+    />
 
     <p v-if="team.isLoading.value && !team.members.value.length" class="text-sm text-text-muted" data-test="team-loading">Chargement…</p>
 
-    <template v-else>
+    <div v-else id="team-panel" role="tabpanel" :aria-labelledby="`team-tab-${tab}`">
       <MembersTable
         v-if="tab === 'travelers'"
         :members="team.travelers.value"
@@ -126,13 +115,11 @@ onMounted(team.load)
           <ActiveLinksList :links="team.links.value" :busy="team.busy.value" show-store @revoke="team.revokeLink" />
         </div>
       </div>
-    </template>
+    </div>
 
     <InviteMemberDialog
       v-if="showInvite"
       :stores="team.stores.value"
-      :initial-role="initialRole"
-      :initial-store-id="fromStore || null"
       @close="showInvite = false"
       @changed="team.load"
     />

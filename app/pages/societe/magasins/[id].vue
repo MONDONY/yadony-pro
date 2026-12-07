@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useStoreDetail } from '@/features/societe/composables/useStoreDetail'
+import TabsBar from '@/features/societe/components/TabsBar.vue'
 import StoreTeamTab from '@/features/societe/components/StoreTeamTab.vue'
 import StoreParcelsTab from '@/features/societe/components/StoreParcelsTab.vue'
 import StoreLinksTab from '@/features/societe/components/StoreLinksTab.vue'
@@ -22,10 +23,9 @@ const router = useRouter()
 const storeId = String(route.params.id)
 
 const d = useStoreDetail(storeId)
-type TabKey = 'team' | 'parcels' | 'links' | 'settings'
-const tab = ref<TabKey>('team')
+const tab = ref<string>('team')
 const showInvite = ref(false)
-const TABS: { key: TabKey; label: string }[] = [
+const TABS = [
   { key: 'team', label: 'Équipe' },
   { key: 'parcels', label: 'Colis' },
   { key: 'links', label: 'Liens' },
@@ -72,26 +72,14 @@ async function onArchive() {
 
       <p v-if="d.actionError.value" class="text-sm text-danger" role="alert" data-test="detail-action-error">{{ d.actionError.value }}</p>
 
-      <div class="flex gap-1 border-b border-border" role="tablist">
-        <button
-          v-for="t in TABS"
-          :key="t.key"
-          type="button"
-          role="tab"
-          :aria-selected="tab === t.key"
-          :data-test="`detail-tab-${t.key}`"
-          :class="['-mb-px border-b-2 px-4 py-2 text-sm font-medium', tab === t.key ? 'border-primary text-primary' : 'border-transparent text-text-muted hover:text-text']"
-          @click="tab = t.key"
-        >
-          {{ t.label }}
-        </button>
-      </div>
+      <TabsBar v-model="tab" :tabs="TABS" id-prefix="detail" aria-label="Sections du magasin" test-prefix="detail-tab-" />
 
+      <div id="detail-panel" role="tabpanel" :aria-labelledby="`detail-tab-${tab}`">
       <StoreTeamTab
         v-if="tab === 'team'"
         :members="d.keepers.value"
         :other-stores="d.otherStores.value"
-        :last-pass="d.lastPass.value"
+        :last-activity="d.lastActivity.value"
         :busy="d.busy.value"
         @remove="d.removeMember"
         @confirm="d.confirmMember"
@@ -122,6 +110,7 @@ async function onArchive() {
         @confirm-archive="onArchive"
         @cancel-archive="d.cancelArchive"
       />
+      </div>
     </template>
 
     <InviteMemberDialog

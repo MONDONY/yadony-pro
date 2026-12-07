@@ -28,7 +28,6 @@ beforeEach(() => {
   s.listMembers.mockResolvedValue([
     member('a'),
     member('b', { status: 'INVITED' }),
-    member('c', { status: 'REMOVED' }),
     member('d', { storeId: 's2' }),
     member('e', { role: 'TRAVELER', storeId: null }),
   ])
@@ -40,24 +39,24 @@ beforeEach(() => {
 })
 
 describe('useStoreDetail', () => {
-  it('charge le magasin, ses magasiniers vivants, ses liens et leur dernier passage', async () => {
+  it('charge le magasin, ses magasiniers, ses liens et leur dernière activité', async () => {
     const d = useStoreDetail('s1')
     await d.load()
     expect(d.store.value?.id).toBe('s1')
     expect(d.otherStores.value.map(x => x.id)).toEqual(['s2'])
     expect(d.keepers.value.map(m => m.id)).toEqual(['a', 'b'])
     expect(d.links.value.map(l => l.id)).toEqual(['k1'])
-    expect(d.lastPass.value).toEqual({ a: '2026-12-06T10:00:00' })
+    expect(d.lastActivity.value).toEqual({ a: '2026-12-06T10:00:00' })
     expect(s.memberActivity).toHaveBeenCalledWith('a', 0, 1)
     expect(d.notFound.value).toBe(false)
   })
 
-  it('dernier passage : nul si aucune étape ou lecture en échec', async () => {
+  it('dernière activité : nul si aucune étape ou lecture en échec', async () => {
     s.listMembers.mockResolvedValue([member('a'), member('z')])
     s.memberActivity.mockResolvedValueOnce(pageOf([])).mockRejectedValueOnce(new Error('x'))
     const d = useStoreDetail('s1')
     await d.load()
-    expect(d.lastPass.value).toEqual({ a: null, z: null })
+    expect(d.lastActivity.value).toEqual({ a: null, z: null })
   })
 
   it('magasin absent de la liste : notFound', async () => {
@@ -162,16 +161,57 @@ describe('useStoreDetail', () => {
     expect(d.notFound.value).toBe(true)
   })
 
-  it('askArchive : compte les magasiniers vivants et les colis des deux onglets', async () => {
+  it('askArchive : compte les magasiniers et les colis distincts des deux onglets', async () => {
     const d = useStoreDetail('s1')
     await d.load()
     s.listStoreParcels
-      .mockResolvedValueOnce(pageOf([], 3))
-      .mockResolvedValueOnce(pageOf([], 4))
+      .mockResolvedValueOnce(pageOf([{ bidId: 'p1' }, { bidId: 'p2' }, { bidId: 'p3' }]))
+      .mockResolvedValueOnce(pageOf([{ bidId: 'p4' }, { bidId: 'p5' }, { bidId: 'p6' }, { bidId: 'p7' }]))
     await d.askArchive()
-    expect(d.archiveSummary.value).toEqual({ keepers: 2, parcels: 7 })
+    expect(d.archiveSummary.value).toEqual({ keepers: 2, parcels: 7, atLeast: false })
     d.cancelArchive()
     expect(d.archiveSummary.value).toBeNull()
+  })
+
+  it('askArchive : un colis présent dans les deux onglets n’est compté qu’une fois', async () => {
+    const d = useStoreDetail('s1')
+    await d.load()
+    s.listStoreParcels
+      .mockResolvedValueOnce(pageOf([{ bidId: 'p1' }, { bidId: 'p2' }]))
+      .mockResolvedValueOnce(pageOf([{ bidId: 'p2' }, { bidId: 'p3' }]))
+    await d.askArchive()
+    expect(d.archiveSummary.value?.parcels).toBe(3)
+    expect(s.listStoreParcels).toHaveBeenCalledWith('s1', { tab: 'TO_RECEIVE', page: 0, size: 100 })
+  })
+
+  it('askArchive : une liste plus longue que la page lue donne un minimum', async () => {
+    const d = useStoreDetail('s1')
+    await d.load()
+    s.listStoreParcels
+      .mockResolvedValueOnce({ ...pageOf([{ bidId: 'p1' }]), totalElements: 250, totalPages: 3 })
+      .mockResolvedValueOnce(pageOf([]))
+    await d.askArchive()
+    expect(d.archiveSummary.value).toEqual({ keepers: 2, parcels: 1, atLeast: true })
+  })
+
+  it('changer de magasin vers un magasin disparu : message sur la fiche, la fiche reste, magasins relus', async () => {
+    const d = useStoreDetail('s1')
+    await d.load()
+    s.changeMemberStore.mockRejectedValue({ status: 404, data: { code: 'store-not-found' } })
+    s.listStores.mockResolvedValue([store('s1')])
+    expect(await d.changeMemberStore('a', 's2')).toBe(false)
+    expect(d.actionError.value).toBe('Ce magasin n’est plus disponible.')
+    expect(d.notFound.value).toBe(false)
+    expect(d.otherStores.value).toEqual([])
+  })
+
+  it('changer de magasin : autre refus affiché normalement', async () => {
+    const d = useStoreDetail('s1')
+    await d.load()
+    s.changeMemberStore.mockRejectedValue({ status: 422, data: { code: 'store-not-allowed-for-traveler' } })
+    s.listStores.mockRejectedValue(new Error('x'))
+    await d.changeMemberStore('a', 's2')
+    expect(d.actionError.value).toContain('voyageur')
   })
 
   it('askArchive : décompte des colis illisible = nul', async () => {
@@ -179,7 +219,7 @@ describe('useStoreDetail', () => {
     await d.load()
     s.listStoreParcels.mockRejectedValue(new Error('x'))
     await d.askArchive()
-    expect(d.archiveSummary.value).toEqual({ keepers: 2, parcels: null })
+    expect(d.archiveSummary.value).toEqual({ keepers: 2, parcels: null, atLeast: false })
   })
 
   it('archive : succès', async () => {

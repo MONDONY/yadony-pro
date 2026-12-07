@@ -88,7 +88,7 @@ async function mockCompanyApi(page: Page): Promise<CompanyState> {
     json(route, 200, [{ placeId: 'p-lyon', mainText: 'Part-Dieu', secondaryText: 'Lyon, France' }]),
   )
   await page.route('**/api/v1/addresses/details', (route) =>
-    json(route, 200, { label: '5 place Charles Béraudier, 69003 Lyon, France', lat: 45.76, lng: 4.86 }),
+    json(route, 200, { label: '5 place Charles Béraudier, 69003 Lyon, France', lat: 45.76, lng: 4.86, city: 'Lyon', country: 'FR' }),
   )
   return state
 }
@@ -146,7 +146,10 @@ test.describe('Société : magasins, équipe et invitations', () => {
     await expect(page.locator('[data-test="team-row-link-1"]')).toContainText('Invitée')
 
     // Lien d'invitation : WhatsApp (wa.me + URL encodée), Copier, et la mention d'usage unique.
-    await page.locator('[data-test="detail-tab-links"]').click()
+    await page.locator('[data-test="detail-tab-team"]').press('ArrowRight')
+    await expect(page.locator('[data-test="detail-tab-parcels"]')).toHaveAttribute('aria-selected', 'true')
+    await page.locator('[data-test="detail-tab-parcels"]').press('ArrowRight')
+    await expect(page.locator('[data-test="detail-tab-links"]')).toHaveAttribute('aria-selected', 'true')
     await page.locator('[data-test="links-create"]').click()
     await expect(page.locator('[data-test="invite-link-url"]')).toHaveText('https://yadony.com/i/jeton-de-test')
     const href = await page.locator('[data-test="invite-link-whatsapp"]').getAttribute('href')

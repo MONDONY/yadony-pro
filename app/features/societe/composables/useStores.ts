@@ -1,7 +1,6 @@
 import { computed, ref } from 'vue'
 import { storesService } from '@/features/societe/services/storesService'
 import { membersService } from '@/features/societe/services/membersService'
-import { isLive } from '@/features/societe/lib/members'
 import { societeErrorMessage } from '@/features/societe/lib/errors'
 import type { CompanyMember, Store } from '@/features/societe/types/index'
 
@@ -31,7 +30,7 @@ export function useStores() {
   }
 
   function keepersOf(storeId: string): CompanyMember[] {
-    return members.value.filter(m => m.role === 'STOREKEEPER' && m.storeId === storeId && isLive(m.status))
+    return members.value.filter(m => m.role === 'STOREKEEPER' && m.storeId === storeId)
   }
 
   const activeCount = computed(() => stores.value.length)

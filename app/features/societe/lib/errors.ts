@@ -20,12 +20,15 @@ const MESSAGES: Record<string, string> = {
   'company-member-forbidden': 'Vous ne pouvez pas modifier ce membre.',
   'company-member-state': 'Cette action n’est plus possible dans l’état actuel de l’invitation.',
   'company-invitation-limit': 'Trop d’invitations sans réponse : annulez-en avant d’en envoyer d’autres.',
-  'company-invitation-cooldown': 'Cette personne a récemment refusé ou quitté votre équipe : réessayez plus tard.',
+  'company-invitation-cooldown': 'Cette personne ne peut pas être réinvitée pour l’instant. Réessayez dans quelques jours.',
   'invite-link-limit-reached': 'Trop de liens actifs : révoquez-en avant d’en créer un nouveau.',
   'invite-link-not-found': 'Ce lien n’existe plus.',
   'wrong-store': 'Ce magasin n’est pas le vôtre.',
   'storekeeper-kyc-required': 'Ce magasinier doit d’abord vérifier son identité.',
 }
+
+/** `store-not-found` reçu en changeant le magasin d'un membre : c'est le magasin cible qui a disparu. */
+export const STORE_GONE = 'Ce magasin n’est plus disponible.'
 
 /** Message affichable d'une erreur API : code connu, sinon `detail` non technique, sinon le repli. */
 export function societeErrorMessage(e: unknown, fallback: string): string {

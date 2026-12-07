@@ -62,7 +62,8 @@ export interface CompanyMember {
   /** Identifiant du lien d'équipe (celui des routes `/company/members/{linkId}`). */
   id: string
   memberId: string
-  username: string
+  /** Peut manquer si le compte n'a pas de pseudo. */
+  username: string | null
   firstName: string | null
   status: MemberStatus
   invitedAt: string | null
