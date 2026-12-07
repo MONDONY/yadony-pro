@@ -10,6 +10,9 @@ const GooglePlacesInput = {
   emits: ['update:modelValue'],
   template: `<div>
     <button type="button" data-test="pick-place" @click="$emit('update:modelValue', { placeId: 'p', label: '12 rue Garibaldi, 69003 Lyon, France', lat: 45.76, lng: 4.85 })">pick</button>
+    <button type="button" data-test="pick-geneva" @click="$emit('update:modelValue', { placeId: 'g', label: 'Rue du Rhône 1, 1204 Genève, Suisse', lat: 46.2, lng: 6.15, city: 'Genève', country: 'CH' })">geneva</button>
+    <button type="button" data-test="pick-pluscode" @click="$emit('update:modelValue', { placeId: 'd', label: 'XQ5G+2F Dakar, Sénégal', lat: 14.7, lng: -17.4 })">dakar</button>
+    <button type="button" data-test="pick-unknown" @click="$emit('update:modelValue', { placeId: 'u', label: 'Rue 12, Quelque part', lat: 1, lng: 2 })">unknown</button>
     <button type="button" data-test="clear-place" @click="$emit('update:modelValue', null)">clear</button>
     <span data-test="place-error">{{ error }}</span>
   </div>`,
@@ -49,6 +52,49 @@ describe('StoreForm : création en 3 étapes', () => {
     await w.get('form').trigger('submit')
     expect(w.find('[data-test="step-hours"]').exists()).toBe(true)
     expect((w.get('[data-test="store-timezone"]').element as HTMLSelectElement).value).toBe('Africa/Dakar')
+  })
+
+  it('ville et pays du back (Genève, Suisse) : pays absent de l’ancienne liste fermée, fuseau Europe/Zurich', async () => {
+    const w = mount(StoreForm, { global })
+    await w.get('[data-test="pick-geneva"]').trigger('click')
+    expect((w.get('[data-test="store-city"]').element as HTMLInputElement).value).toBe('Genève')
+    expect((w.get('[data-test="store-country"]').element as HTMLSelectElement).value).toBe('CH')
+    expect(w.get('[data-test="store-country"]').text()).toContain('Suisse')
+    await w.get('[data-test="store-name"]').setValue('Boutique Genève')
+    await w.get('form').trigger('submit')
+    expect((w.get('[data-test="store-timezone"]').element as HTMLSelectElement).value).toBe('Europe/Zurich')
+    await w.get('form').trigger('submit')
+    await w.get('form').trigger('submit')
+    expect(w.emitted('submit')![0]![0]).toMatchObject({ city: 'Genève', country: 'CH', timezone: 'Europe/Zurich' })
+  })
+
+  it('code Plus « XQ5G+2F Dakar » : repli sur le libellé, ville sans le code', async () => {
+    const w = mount(StoreForm, { global })
+    await w.get('[data-test="pick-pluscode"]').trigger('click')
+    expect((w.get('[data-test="store-city"]').element as HTMLInputElement).value).toBe('Dakar')
+    expect((w.get('[data-test="store-country"]').element as HTMLSelectElement).value).toBe('SN')
+  })
+
+  it('pays introuvable : pays et fuseau vidés, jamais ceux du choix précédent', async () => {
+    const w = mount(StoreForm, { global })
+    await w.get('[data-test="pick-place"]').trigger('click') // Lyon, FR
+    expect((w.get('[data-test="store-country"]').element as HTMLSelectElement).value).toBe('FR')
+    await w.get('[data-test="pick-unknown"]').trigger('click')
+    expect((w.get('[data-test="store-country"]').element as HTMLSelectElement).value).toBe('')
+    expect((w.get('[data-test="store-city"]').element as HTMLInputElement).value).toBe('Quelque part')
+    await w.get('[data-test="store-name"]').setValue('X')
+    await w.get('form').trigger('submit')
+    expect(w.text()).toContain('Choisissez le pays.')
+    expect(w.find('[data-test="step-hours"]').exists()).toBe(false)
+  })
+
+  it('changer le pays à la main met le fuseau du pays, ou le vide s’il y en a plusieurs', async () => {
+    const w = mount(StoreForm, { global })
+    await w.get('[data-test="pick-place"]').trigger('click')
+    await w.get('[data-test="store-country"]').setValue('US')
+    await w.get('[data-test="store-name"]').setValue('X')
+    await w.get('form').trigger('submit')
+    expect((w.get('[data-test="store-timezone"]').element as HTMLSelectElement).value).toBe('')
   })
 
   it('retirer l’adresse la rend de nouveau obligatoire', async () => {
@@ -192,6 +238,26 @@ describe('StoreForm : modification', () => {
   it('un fuseau hors liste reste sélectionnable', () => {
     const w = mount(StoreForm, { global, props: { mode: 'edit', store: { ...store, timezone: 'America/Montreal' } } })
     expect((w.get('[data-test="store-timezone"]').element as HTMLSelectElement).value).toBe('America/Montreal')
+  })
+
+  it('le complément d’adresse déjà enregistré n’est pas ajouté une seconde fois', async () => {
+    const w = mount(StoreForm, {
+      global,
+      props: { mode: 'edit', store: { ...store, addressLabel: '12 rue de Belleville, Paris (Porte B)' } },
+    })
+    expect((w.get('[data-test="store-complement"]').element as HTMLInputElement).value).toBe('Porte B')
+    await w.get('form').trigger('submit')
+    expect((w.emitted('submit')![0] as [Record<string, unknown>])[0].addressLabel).toBe('12 rue de Belleville, Paris (Porte B)')
+    await w.get('[data-test="store-complement"]').setValue('Porte C')
+    await w.get('form').trigger('submit')
+    expect((w.emitted('submit')![1] as [Record<string, unknown>])[0].addressLabel).toBe('12 rue de Belleville, Paris (Porte C)')
+  })
+
+  it('un magasin existant dont le pays n’est pas listé affiche son pays', () => {
+    const w = mount(StoreForm, { global, props: { mode: 'edit', store: { ...store, country: 'QQ' } } })
+    const select = w.get('[data-test="store-country"]')
+    expect((select.element as HTMLSelectElement).value).toBe('QQ')
+    expect(select.text()).toContain('QQ')
   })
 
   it('refuse l’enregistrement d’un nom vidé', async () => {

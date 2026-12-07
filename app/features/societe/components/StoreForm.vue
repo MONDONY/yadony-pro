@@ -13,7 +13,7 @@ import {
   validateOpeningHours,
   type HoursDraft,
 } from '@/features/societe/lib/openingHours'
-import { COUNTRIES, TIMEZONES, parsePlaceLabel, timezoneForCountry } from '@/features/societe/lib/places'
+import { allCountries, allTimezones, countryName, resolvePlace, splitComplement, timezoneForCountry } from '@/features/societe/lib/places'
 import type { SelectedPlace } from '@/features/trajets/types/index'
 import type { Store, StoreInput } from '@/features/societe/types/index'
 
@@ -36,15 +36,18 @@ const FIELD_STEP: Record<string, number> = {
   name: 1, place: 1, city: 1, country: 1, phone: 2, timezone: 2, hours: 2,
 }
 
+// Le complément d'adresse est enregistré entre parenthèses à la fin du libellé : on le sépare à la relecture
+// pour ne pas l'ajouter une seconde fois à l'enregistrement.
+const stored = props.store ? splitComplement(props.store.addressLabel) : null
 const initialPlace = (): SelectedPlace | null =>
-  props.store
-    ? { placeId: '', label: props.store.addressLabel, lat: props.store.lat, lng: props.store.lng }
+  props.store && stored
+    ? { placeId: '', label: stored.label, lat: props.store.lat, lng: props.store.lng }
     : null
 
 const form = reactive({
   name: props.store?.name ?? '',
   place: initialPlace(),
-  complement: '',
+  complement: stored?.complement ?? '',
   city: props.store?.city ?? '',
   country: props.store?.country ?? '',
   phone: props.store?.phoneE164 ?? '',
@@ -62,20 +65,22 @@ const showStep = (n: number) => isEdit.value || step.value === n
 function onPlace(place: SelectedPlace | null) {
   form.place = place
   if (!place) return
-  const parsed = parsePlaceLabel(place.label)
-  if (parsed.city) form.city = parsed.city
-  if (parsed.countryCode) {
-    form.country = parsed.countryCode
-    const tz = timezoneForCountry(parsed.countryCode)
-    if (tz) form.timezone = tz
-  }
+  // Rien n'est gardé du choix précédent : pays inconnu = pays et fuseau vides, à renseigner à la main.
+  const resolved = resolvePlace(place)
+  form.city = resolved.city
+  form.country = resolved.country
+  form.timezone = resolved.timezone
 }
 
 function onCountry(code: string) {
   form.country = code
-  const tz = timezoneForCountry(code)
-  if (tz) form.timezone = tz
+  form.timezone = timezoneForCountry(code) ?? ''
 }
+
+const countries = allCountries()
+const timezones = allTimezones()
+// Un magasin existant dont le pays ou le fuseau n'est pas dans les listes reste affiché tel quel.
+const knownCountry = computed(() => !form.country || countries.some(c => c.code === form.country))
 
 const hoursErrors = computed(() => validateOpeningHours(form.hours))
 
@@ -201,7 +206,8 @@ const selectClass =
           <Field v-slot="{ id, describedBy }" label="Pays" required :error="errorFor('country')">
             <select :id="id" :value="form.country" :class="selectClass" :aria-describedby="describedBy" data-test="store-country" @change="onCountry(($event.target as HTMLSelectElement).value)">
               <option value="">Choisir…</option>
-              <option v-for="c in COUNTRIES" :key="c.code" :value="c.code">{{ c.name }}</option>
+              <option v-if="!knownCountry" :value="form.country">{{ countryName(form.country) }}</option>
+              <option v-for="c in countries" :key="c.code" :value="c.code">{{ c.name }}</option>
             </select>
           </Field>
         </div>
@@ -221,8 +227,8 @@ const selectClass =
           <Field v-slot="{ id, describedBy }" label="Fuseau horaire" required :error="errorFor('timezone')">
             <select :id="id" v-model="form.timezone" :class="selectClass" :aria-describedby="describedBy" data-test="store-timezone">
               <option value="">Choisir…</option>
-              <option v-if="form.timezone && !TIMEZONES.includes(form.timezone)" :value="form.timezone">{{ form.timezone }}</option>
-              <option v-for="tz in TIMEZONES" :key="tz" :value="tz">{{ tz }}</option>
+              <option v-if="form.timezone && !timezones.includes(form.timezone)" :value="form.timezone">{{ form.timezone }}</option>
+              <option v-for="tz in timezones" :key="tz" :value="tz">{{ tz }}</option>
             </select>
           </Field>
         </div>
