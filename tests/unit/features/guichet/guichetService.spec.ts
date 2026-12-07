@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const api = vi.fn()
+const api = Object.assign(vi.fn(), { raw: vi.fn() })
 vi.mock('@/composables/useApi', () => ({ useApi: () => api, _resetApiInstance: vi.fn() }))
 
 import { guichetService, LookupRateLimitedError } from '@/features/guichet/services/guichetService'
@@ -13,7 +13,9 @@ const EXT = { kind: 'EXTERNAL' as const, externalParcelId: 'ext-1', trackingNumb
 describe('guichetService', () => {
   beforeEach(() => {
     api.mockReset()
+    api.raw.mockReset()
     api.mockResolvedValue({})
+    api.raw.mockResolvedValue({ status: 201, _data: {} })
   })
 
   describe('lookup', () => {
@@ -175,7 +177,7 @@ describe('guichetService', () => {
   describe('gestes d’un colis Yadony (POST /tracking/events)', () => {
     it('receive : DEPART, saisi ou lu au lecteur = MANUAL avec le numéro de suivi', async () => {
       await guichetService().receive(APP, { method: 'MANUAL' })
-      expect(api).toHaveBeenCalledWith('/tracking/events', {
+      expect(api.raw).toHaveBeenCalledWith('/tracking/events', {
         method: 'POST',
         body: { bidId: 'bid-1', eventType: 'DEPART', scanMethod: 'MANUAL', trackingNumber: 'DON-77B1MN3P', qrToken: undefined },
       })
@@ -183,7 +185,7 @@ describe('guichetService', () => {
 
     it('receive : QR avec son jeton, sans numéro', async () => {
       await guichetService().receive(APP, { method: 'QR', qrToken: 'tok' })
-      expect(api).toHaveBeenCalledWith('/tracking/events', {
+      expect(api.raw).toHaveBeenCalledWith('/tracking/events', {
         method: 'POST',
         body: { bidId: 'bid-1', eventType: 'DEPART', scanMethod: 'QR', trackingNumber: undefined, qrToken: 'tok' },
       })
@@ -191,7 +193,7 @@ describe('guichetService', () => {
 
     it('handOver : TRANSIT sans numéro ni jeton', async () => {
       await guichetService().handOver(APP, { method: 'MANUAL' })
-      expect(api).toHaveBeenCalledWith('/tracking/events', {
+      expect(api.raw).toHaveBeenCalledWith('/tracking/events', {
         method: 'POST',
         body: { bidId: 'bid-1', eventType: 'TRANSIT', scanMethod: 'MANUAL', trackingNumber: undefined, qrToken: undefined },
       })
@@ -199,15 +201,22 @@ describe('guichetService', () => {
 
     it('markArrived : STORE_ARRIVAL', async () => {
       await guichetService().markArrived(APP, { method: 'QR' })
-      expect(api).toHaveBeenCalledWith('/tracking/events', {
+      expect(api.raw).toHaveBeenCalledWith('/tracking/events', {
         method: 'POST',
         body: { bidId: 'bid-1', eventType: 'STORE_ARRIVAL', scanMethod: 'QR', trackingNumber: undefined, qrToken: undefined },
       })
     })
 
+    it('201 : étape créée ; 200 : rejeu avec l’heure et l’auteur', async () => {
+      expect(await guichetService().markArrived(APP, { method: 'MANUAL' })).toEqual({ replayed: false, at: null, actorName: null })
+      api.raw.mockResolvedValue({ status: 200, _data: { scannedAt: '2026-12-07T09:15:00', actorName: 'Moussa D.' } })
+      expect(await guichetService().markArrived(APP, { method: 'MANUAL' }))
+        .toEqual({ replayed: true, at: '2026-12-07T09:15:00', actorName: 'Moussa D.' })
+    })
+
     it('receive sur un colis hors Yadony : refusé avant tout appel', async () => {
       await expect(guichetService().receive(EXT, { method: 'MANUAL' })).rejects.toThrow()
-      expect(api).not.toHaveBeenCalled()
+      expect(api.raw).not.toHaveBeenCalled()
     })
 
     it('un colis Yadony sans bidId : refusé', async () => {

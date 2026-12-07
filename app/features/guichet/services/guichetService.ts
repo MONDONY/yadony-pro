@@ -6,6 +6,7 @@ import type { ParcelTab } from '@/features/societe/types/index'
 import type {
   BatchResult,
   FoundLookup,
+  GestureOutcome,
   GuichetAction,
   GuichetParcel,
   JournalEntry,
@@ -110,9 +111,9 @@ export function guichetService() {
     ref: ParcelRef,
     eventType: 'DEPART' | 'TRANSIT' | 'STORE_ARRIVAL',
     ctx: ScanContext,
-  ): Promise<void> {
+  ): Promise<GestureOutcome> {
     const depart = eventType === 'DEPART'
-    await api('/tracking/events', {
+    const res = await api.raw<{ scannedAt?: string | null; actorName?: string | null }>('/tracking/events', {
       method: 'POST',
       body: {
         bidId: appId(ref),
@@ -122,7 +123,11 @@ export function guichetService() {
         qrToken: depart && ctx.method === 'QR' ? ctx.qrToken : undefined,
       },
     })
+    // 201 : étape créée ; 200 : elle existait déjà (rejeu idempotent), avec l'heure et l'auteur d'une arrivée.
+    return { replayed: res.status === 200, at: res._data?.scannedAt ?? null, actorName: res._data?.actorName ?? null }
   }
+
+  const done: GestureOutcome = { replayed: false, at: null, actorName: null }
 
   return {
     /** Reconnaît une saisie. Back sans le lot 3a (404 ou 405 sans code) : `UNSUPPORTED`. */
@@ -186,24 +191,24 @@ export function guichetService() {
     },
 
     /** Reçu au magasin de départ : `DEPART`. Réservé aux colis Yadony. */
-    receive: (ref: ParcelRef, ctx: ScanContext): Promise<void> => postEvent(ref, 'DEPART', ctx),
+    receive: (ref: ParcelRef, ctx: ScanContext): Promise<GestureOutcome> => postEvent(ref, 'DEPART', ctx),
 
     /** Remis au voyageur : `TRANSIT` (Yadony) ou `POST /external-parcels/{id}/handover`. */
-    async handOver(ref: ParcelRef, ctx: ScanContext): Promise<void> {
+    async handOver(ref: ParcelRef, ctx: ScanContext): Promise<GestureOutcome> {
       if (ref.kind === 'EXTERNAL') {
         await external.transition(externalId(ref), 'handover')
-        return
+        return done
       }
-      await postEvent(ref, 'TRANSIT', ctx)
+      return postEvent(ref, 'TRANSIT', ctx)
     },
 
     /** Arrivé au magasin : `STORE_ARRIVAL` (Yadony) ou `POST /external-parcels/{id}/arrive`. */
-    async markArrived(ref: ParcelRef, ctx: ScanContext): Promise<void> {
+    async markArrived(ref: ParcelRef, ctx: ScanContext): Promise<GestureOutcome> {
       if (ref.kind === 'EXTERNAL') {
         await external.transition(externalId(ref), 'arrive')
-        return
+        return done
       }
-      await postEvent(ref, 'STORE_ARRIVAL', ctx)
+      return postEvent(ref, 'STORE_ARRIVAL', ctx)
     },
 
     /** Livraison d'un colis Yadony avec le code de retrait (3 essais, puis le back bloque le colis). */
@@ -215,8 +220,9 @@ export function guichetService() {
     },
 
     /** « Colis livré » d'un colis hors Yadony : pas de code. */
-    async deliver(externalParcelId: string): Promise<void> {
+    async deliver(externalParcelId: string): Promise<GestureOutcome> {
       await external.transition(externalParcelId, 'deliver')
+      return done
     },
 
     /** « Remettre les N colis » : tous les colis Yadony du trajet reçus au départ passent en route. */

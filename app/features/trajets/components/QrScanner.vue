@@ -46,7 +46,7 @@ onMounted(async () => {
     return
   }
   try {
-    detector = new BarcodeDetectorCtor({ formats: ['qr_code'] }) as typeof detector
+    detector = new BarcodeDetectorCtor({ formats: ['qr_code', 'code_128'] }) as typeof detector
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
     if (videoRef.value) {
       videoRef.value.srcObject = stream

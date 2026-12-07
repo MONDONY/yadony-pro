@@ -109,3 +109,12 @@ export interface ParcelPage {
   totalPages: number
   last: boolean
 }
+
+/** Issue d'un geste : `replayed` quand le colis avait déjà cette étape (le back répond 200 au lieu de 201). */
+export interface GestureOutcome {
+  replayed: boolean
+  /** Heure de l'étape déjà enregistrée (rejeu d'une arrivée au magasin). */
+  at: string | null
+  /** Prénom de l'auteur de l'étape déjà enregistrée (rejeu d'une arrivée au magasin). */
+  actorName: string | null
+}
