@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { storesService } from '@/features/societe/services/storesService'
+import { httpStatusOf } from '@/features/societe/lib/errors'
 import type { Store } from '@/features/societe/types/index'
 
 export type CompanyStatus = 'unknown' | 'company' | 'not-company'
@@ -12,12 +13,6 @@ interface CompanyState {
 
 // Sonde en cours : plusieurs appelants (menu, garde) n'envoient qu'une requête.
 let inflight: Promise<void> | null = null
-
-function httpStatus(e: unknown): number | null {
-  const err = e as { status?: unknown; statusCode?: unknown; response?: { status?: unknown } } | null
-  const value = err?.status ?? err?.statusCode ?? err?.response?.status
-  return typeof value === 'number' ? value : null
-}
 
 // Magasins de la société : le back répond 404 quand le drapeau est éteint et 403
 // quand le compte n'est pas une société. Dans les deux cas la fonction n'existe
@@ -36,7 +31,7 @@ export const useCompanyStore = defineStore('company', {
           this.stores = await storesService().listStores()
           this.status = 'company'
         } catch (e) {
-          const status = httpStatus(e)
+          const status = httpStatusOf(e)
           if (status === 403 || status === 404) {
             this.status = 'not-company'
             this.stores = []
