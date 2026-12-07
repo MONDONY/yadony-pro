@@ -107,6 +107,7 @@ onMounted(team.load)
             @remove="team.removeMember"
             @confirm="team.confirmMember"
             @reject="team.rejectMember"
+            @change-store="team.changeMemberStore"
             @activity="(m) => (activityOf = m)"
           />
         </div>

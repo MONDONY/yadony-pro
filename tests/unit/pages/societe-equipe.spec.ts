@@ -165,6 +165,22 @@ describe('page /societe/equipe', () => {
     expect(s.changeMemberStore).toHaveBeenCalledWith('k1', 's2')
   })
 
+  it('onglet Invitations : changer le magasin d’un magasinier invité appelle le back', async () => {
+    s.changeMemberStore.mockResolvedValue(undefined)
+    s.listMembers.mockResolvedValue([
+      m('k3', 'INVITED', { role: 'STOREKEEPER', storeId: 's1', storeName: 'Belleville' }),
+      m('k4', 'PENDING_CONFIRMATION', { role: 'STOREKEEPER', storeId: 's1', storeName: 'Belleville' }),
+    ])
+    const w = await mountPage()
+    await w.get('[data-test="team-tab-invitations"]').trigger('click')
+    await w.get('[data-test="member-change-k3"]').setValue('s2')
+    await flushPromises()
+    expect(s.changeMemberStore).toHaveBeenCalledWith('k3', 's2')
+    await w.get('[data-test="member-change-k4"]').setValue('s2')
+    await flushPromises()
+    expect(s.changeMemberStore).toHaveBeenCalledWith('k4', 's2')
+  })
+
   it('Activité ouvre le tiroir, qui se ferme', async () => {
     const w = await mountPage()
     await w.get('[data-test="member-activity-t1"]').trigger('click')
