@@ -68,7 +68,8 @@ onMounted(async () => {
   // Un visiteur non connecté n'a pas d'abonnement à lire, et l'appel partirait en 401.
   if (auth.isAuthenticated) {
     await fetchSubscription()
-    subscriptionUnknown.value = subscription.value === null
+    // Le store garde l'abonnement d'une lecture précédente quand celle-ci échoue : l'erreur compte aussi.
+    subscriptionUnknown.value = subscription.value === null || error.value !== null
     if (!subscriptionUnknown.value && !trialDays.value) {
       await company.probe()
     }

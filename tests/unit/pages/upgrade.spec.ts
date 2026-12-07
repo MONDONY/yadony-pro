@@ -133,6 +133,18 @@ describe('page /upgrade : essai', () => {
     expect(w.find('[data-test="upgrade-pricing"]').exists()).toBe(true)
   })
 
+  it("rechargement en erreur avec un abonnement encore en mémoire : aucun texte sur l'essai, pas de sonde", async () => {
+    subscription.value = withoutTrial()
+    useCompanyStore().$patch({ status: 'company' })
+    fetchSubscription.mockImplementation(async () => { error.value = 'Impossible de charger votre abonnement.' })
+    const w = mountPage()
+    await flushPromises()
+
+    expect(listStores).not.toHaveBeenCalled()
+    expect(w.find('[data-test="upgrade-no-trial-note"]').exists()).toBe(false)
+    expect(w.text()).not.toContain('une fois par compte')
+  })
+
   it("sans essai et sonde sans réponse (réseau), la condition de trajet reste affichée", async () => {
     subscription.value = withoutTrial()
     listStores.mockRejectedValue(new Error('réseau'))
