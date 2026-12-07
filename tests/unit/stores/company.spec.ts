@@ -36,6 +36,23 @@ describe('useCompanyStore', () => {
     expect(s.isCompany).toBe(true)
   })
 
+  it('200 : garde la liste des magasins, vidée par reset()', async () => {
+    mockApiFn.mockResolvedValue([store1])
+    const s = useCompanyStore()
+    await s.probe()
+    expect(s.stores).toEqual([store1])
+    s.reset()
+    expect(s.stores).toEqual([])
+  })
+
+  it('réponse qui n’est pas une liste : aucun magasin', async () => {
+    mockApiFn.mockResolvedValue(null)
+    const s = useCompanyStore()
+    await s.probe()
+    expect(s.status).toBe('company')
+    expect(s.stores).toEqual([])
+  })
+
   it('403 (compte non société) : pas société, sans erreur', async () => {
     mockApiFn.mockRejectedValue({ status: 403, data: { code: 'company-required' } })
     const s = useCompanyStore()

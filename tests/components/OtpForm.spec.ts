@@ -14,6 +14,15 @@ vi.mock('@/features/auth/composables/useFirebaseAuth', () => ({
   }),
 }))
 
+const guichetLoad = vi.fn()
+const guichetState = { hasStorekeeperAccess: false }
+vi.mock('@/stores/guichet', () => ({
+  useGuichetStore: () => ({
+    load: guichetLoad,
+    get hasStorekeeperAccess() { return guichetState.hasStorekeeperAccess },
+  }),
+}))
+
 vi.mock('@/features/auth/components/OtpInput.vue', () => ({
   default: {
     name: 'OtpInput',
@@ -30,6 +39,8 @@ describe('OtpForm', () => {
     navigateToMock.mockClear()
     confirmOtpMock.mockClear()
     confirmEmailOtpMock.mockClear()
+    guichetLoad.mockReset()
+    guichetState.hasStorekeeperAccess = false
   })
 
   afterEach(() => {
@@ -79,6 +90,34 @@ describe('OtpForm', () => {
     await wrapper.findComponent({ name: 'OtpInput' }).vm.$emit('complete', '999999')
     await flushPromises()
     expect(navigateToMock).toHaveBeenCalledWith('/upgrade')
+  })
+
+  it('un magasinier non PRO arrive au guichet, jamais sur /upgrade', async () => {
+    confirmOtpMock.mockResolvedValue({ isProAccount: false })
+    guichetState.hasStorekeeperAccess = true
+    const wrapper = mount(OtpForm, { props: { phone: '+33612345678' } })
+    await wrapper.findComponent({ name: 'OtpInput' }).vm.$emit('complete', '123456')
+    await flushPromises()
+    expect(guichetLoad).toHaveBeenCalled()
+    expect(navigateToMock).toHaveBeenCalledWith('/guichet')
+    expect(navigateToMock).not.toHaveBeenCalledWith('/upgrade')
+  })
+
+  it('un magasinier connecté par e-mail arrive aussi au guichet', async () => {
+    confirmEmailOtpMock.mockResolvedValue({ isProAccount: false })
+    guichetState.hasStorekeeperAccess = true
+    const wrapper = mount(OtpForm, { props: { mode: 'email', email: 'm@example.com' } })
+    await wrapper.findComponent({ name: 'OtpInput' }).vm.$emit('complete', '123456')
+    await flushPromises()
+    expect(navigateToMock).toHaveBeenCalledWith('/guichet')
+  })
+
+  it('un compte PRO va au cockpit sans consulter les adhésions', async () => {
+    confirmOtpMock.mockResolvedValue({ isProAccount: true })
+    const wrapper = mount(OtpForm, { props: { phone: '+33612345678' } })
+    await wrapper.findComponent({ name: 'OtpInput' }).vm.$emit('complete', '123456')
+    await flushPromises()
+    expect(guichetLoad).not.toHaveBeenCalled()
   })
 
   it('shows error message on confirmOtp failure', async () => {

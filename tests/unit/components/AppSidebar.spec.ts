@@ -59,6 +59,28 @@ describe('AppSidebar : groupe Société', () => {
     expect(w.find('a[href="/societe/equipe"]').exists()).toBe(false)
   })
 
+  it('un lien Guichet par magasin actif, nommé quand il y en a plusieurs', async () => {
+    login()
+    mockApiFn.mockResolvedValue([
+      { id: 's1', name: 'Belleville', status: 'ACTIVE' },
+      { id: 's2', name: 'Part-Dieu', status: 'ACTIVE' },
+      { id: 's3', name: 'Ancien', status: 'ARCHIVED' },
+    ])
+    const w = mount(AppSidebar, { global: { stubs } })
+    await flushPromises()
+    expect(w.get('a[href="/guichet/s1"]').text()).toBe('Guichet Belleville')
+    expect(w.get('a[href="/guichet/s2"]').text()).toBe('Guichet Part-Dieu')
+    expect(w.find('a[href="/guichet/s3"]').exists()).toBe(false)
+  })
+
+  it('un seul magasin : le lien s’appelle simplement Guichet', async () => {
+    login()
+    mockApiFn.mockResolvedValue([{ id: 's1', name: 'Belleville', status: 'ACTIVE' }])
+    const w = mount(AppSidebar, { global: { stubs } })
+    await flushPromises()
+    expect(w.get('a[href="/guichet/s1"]').text()).toBe('Guichet')
+  })
+
   it('pas de sonde pour un compte non connecté ou non PRO', async () => {
     login(false)
     mount(AppSidebar, { global: { stubs } })

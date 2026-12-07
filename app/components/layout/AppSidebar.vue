@@ -23,6 +23,7 @@ import {
   LifeBuoy,
   Store,
   Users,
+  ScanBarcode,
 } from 'lucide-vue-next'
 import { computed, onMounted } from 'vue'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
@@ -38,6 +39,9 @@ const { isOpen, close } = useSidebar()
 const initials = computed(() =>
   auth.user?.displayName?.split(' ').map(p => p[0]).join('').slice(0, 2).toUpperCase() ?? '?',
 )
+
+// Un lien « Guichet » par magasin actif de la société.
+const guichetStores = computed(() => company.stores.filter(s => s.status === 'ACTIVE'))
 
 // Le groupe « Société » n'apparaît que si le back répond à la sonde des magasins.
 onMounted(() => {
@@ -167,6 +171,15 @@ onMounted(() => {
         </NavItem>
         <NavItem to="/societe/equipe" label="Équipe">
           <template #icon><Users class="w-4 h-4" /></template>
+        </NavItem>
+        <NavItem
+          v-for="s in guichetStores"
+          :key="s.id"
+          :to="`/guichet/${s.id}`"
+          :label="guichetStores.length > 1 ? `Guichet ${s.name}` : 'Guichet'"
+          :data-test="`nav-guichet-${s.id}`"
+        >
+          <template #icon><ScanBarcode class="w-4 h-4" /></template>
         </NavItem>
       </template>
     </nav>

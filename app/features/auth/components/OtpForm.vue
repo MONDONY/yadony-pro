@@ -3,6 +3,7 @@ import { computed, ref, onMounted, onUnmounted } from 'vue'
 import OtpInput from './OtpInput.vue'
 import { useFirebaseAuth } from '@/features/auth/composables/useFirebaseAuth'
 import { friendlyAuthError } from '@/features/auth/lib/friendlyAuthError'
+import { useGuichetStore } from '@/stores/guichet'
 
 const props = withDefaults(defineProps<{
   phone?: string
@@ -46,11 +47,14 @@ async function submit(code: string) {
     const user = props.mode === 'email'
       ? await confirmEmailOtp(props.email, code)
       : await confirmOtp(code)
-    if (!user.isProAccount) {
-      await navigateTo('/upgrade')
+    if (user.isProAccount) {
+      await navigateTo('/cockpit')
       return
     }
-    await navigateTo('/cockpit')
+    // Un magasinier d'une société n'a pas d'abonnement : son espace est le guichet, jamais la page de vente.
+    const guichet = useGuichetStore()
+    await guichet.load()
+    await navigateTo(guichet.hasStorekeeperAccess ? '/guichet' : '/upgrade')
   }
   catch (e) {
     error.value = friendlyAuthError(e, props.mode === 'email' ? 'confirm-email-otp' : 'confirm-phone-otp')
