@@ -5,6 +5,7 @@ import { Plus } from 'lucide-vue-next'
 import { SectionLabel } from '@/components/ui/section-label'
 import ExternalParcelRow from '@/features/external-parcels/components/ExternalParcelRow.vue'
 import ExternalConfirmDialog from '@/features/external-parcels/components/ExternalConfirmDialog.vue'
+import ShareExternalParcelDialog from '@/features/external-parcels/components/ShareExternalParcelDialog.vue'
 import NewExternalParcelPanel from '@/features/external-parcels/components/NewExternalParcelPanel.vue'
 import { useTripExternalParcels } from '@/features/external-parcels/composables/useTripExternalParcels'
 import { canAddExternalParcel, isExternalParcelsOn } from '@/features/external-parcels/lib/rules'
@@ -57,10 +58,14 @@ async function run(parcelId: string, action: 'deliver' | 'return' | 'cancel') {
   if (ok) emit('changed')
 }
 
-/** Colis enregistré : en tête de liste, panneau refermé, kilos relus par le parent. */
+/** Partage en cours : on prévient l'expéditeur après la création, le destinataire à l'arrivée. */
+const sharing = ref<{ parcel: ExternalParcel; audience: 'sender' | 'recipient' } | null>(null)
+
+/** Colis enregistré : en tête de liste, panneau refermé, kilos relus, puis partage à l'expéditeur. */
 function onCreated(parcel: ExternalParcel) {
   add(parcel)
   panelOpen.value = false
+  sharing.value = { parcel, audience: 'sender' }
   emit('changed')
 }
 
@@ -138,6 +143,8 @@ async function onConfirm() {
             :trip-status="trip.status"
             :busy="busyId === p.id"
             @deliver="run(p.id, 'deliver')"
+            @notify="sharing = { parcel: p, audience: 'recipient' }"
+            @share="sharing = { parcel: p, audience: 'sender' }"
             @return="pending = { parcel: p, action: 'return' }"
             @cancel="pending = { parcel: p, action: 'cancel' }"
           />
@@ -150,6 +157,13 @@ async function onConfirm() {
       :trip-id="trip.id"
       @close="panelOpen = false"
       @created="onCreated"
+    />
+
+    <ShareExternalParcelDialog
+      v-if="sharing"
+      :parcel="sharing.parcel"
+      :audience="sharing.audience"
+      @close="sharing = null"
     />
 
     <ExternalConfirmDialog

@@ -227,6 +227,8 @@ describe('ExternalParcelsSection', () => {
     expect(w.find('[data-test="ext-panel"]').exists()).toBe(false)
     const rows = w.findAll('[data-test^="external-row-"]')
     expect(rows.map((r) => r.attributes('data-test'))).toEqual(['external-row-n', 'external-row-a'])
+    expect(w.find('[data-test="share-dialog"]').exists()).toBe(true)
+    expect(w.text()).toContain("Prévenir l'expéditeur")
     expect(w.emitted('changed')).toHaveLength(1)
   })
 
@@ -238,5 +240,27 @@ describe('ExternalParcelsSection', () => {
     await flushPromises()
     expect(w.find('[data-test="ext-panel"]').exists()).toBe(false)
     expect(w.emitted('changed')).toBeUndefined()
+  })
+
+  it('« Prévenir » (colis arrivé) ouvre le partage au destinataire, « Partager » à l\'expéditeur', async () => {
+    svc.listForTrip.mockResolvedValue([parcel('c', 'ARRIVED'), parcel('a', 'WITH_TRAVELER'), parcel('d', 'DELIVERED')])
+    svc.share.mockResolvedValue({
+      trackingUrl: 'https://yadony.com/c/x', appUrl: 'u', senderMessage: 'm1', recipientArrivalMessage: 'm2',
+      senderPhone: '+33612345678', recipientPhone: '+221771234567',
+    })
+    const w = await mountSection(trip())
+    expect(w.find('[data-test="ext-notify-a"]').exists()).toBe(false)
+    expect(w.find('[data-test="ext-share-c"]').exists()).toBe(false)
+    expect(w.find('[data-test="ext-notify-d"]').exists()).toBe(false)
+    expect(w.find('[data-test="ext-share-d"]').exists()).toBe(false)
+    await w.get('[data-test="ext-notify-c"]').trigger('click')
+    await flushPromises()
+    expect(svc.share).toHaveBeenCalledWith('c')
+    expect(w.text()).toContain('Prévenir le destinataire')
+    await w.get('[data-test="share-close"]').trigger('click')
+    expect(w.find('[data-test="share-dialog"]').exists()).toBe(false)
+    await w.get('[data-test="ext-share-a"]').trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain("Prévenir l'expéditeur")
   })
 })
