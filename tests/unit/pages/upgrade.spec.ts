@@ -4,12 +4,13 @@ import { ref } from 'vue'
 import { setActivePinia, createPinia } from 'pinia'
 
 const subscription = ref<Record<string, unknown> | null>(null)
+const error = ref<string | null>(null)
 const fetchSubscription = vi.fn()
 vi.mock('@/features/abonnement/composables/useSubscription', () => ({
   useSubscription: () => ({
     subscription,
     actionLoading: ref(false),
-    error: ref(null),
+    error,
     subscribe: vi.fn(),
     fetchSubscription,
   }),
@@ -48,6 +49,7 @@ beforeEach(() => {
     id: 'u', phoneNumber: '+33', displayName: 'Moussa D.', isProAccount: false, roles: [], avatarUrl: null,
   })
   subscription.value = null
+  error.value = null
   fetchSubscription.mockReset()
   fetchSubscription.mockResolvedValue(undefined)
   listStores.mockReset()
@@ -113,6 +115,22 @@ describe('page /upgrade : essai', () => {
     const note = w.get('[data-test="upgrade-no-trial-note"]').text()
     expect(note).toContain("réservé aux voyageurs ayant déjà réalisé un trajet")
     expect(note).not.toContain('une fois par compte')
+  })
+
+  it("lecture de l'abonnement échouée : aucun texte sur l'essai, même pour une société déjà sondée", async () => {
+    useCompanyStore().$patch({ status: 'company' })
+    fetchSubscription.mockImplementation(async () => { error.value = 'Impossible de charger votre abonnement.' })
+    const w = mountPage()
+    await flushPromises()
+
+    expect(fetchSubscription).toHaveBeenCalled()
+    expect(listStores).not.toHaveBeenCalled()
+    expect(w.find('[data-test="upgrade-no-trial-note"]').exists()).toBe(false)
+    expect(w.find('[data-test="upgrade-trial-note"]').exists()).toBe(false)
+    expect(w.text()).not.toContain('une fois par compte')
+    expect(w.text()).not.toContain('déjà réalisé un trajet')
+    // La grille tarifaire reste utilisable : s'abonner n'a pas besoin de connaître l'essai.
+    expect(w.find('[data-test="upgrade-pricing"]').exists()).toBe(true)
   })
 
   it("sans essai et sonde sans réponse (réseau), la condition de trajet reste affichée", async () => {

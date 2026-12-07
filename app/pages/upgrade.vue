@@ -54,6 +54,11 @@ const trialDuration = computed(() => (trialDays.value ? trialDurationLabel(trial
  */
 const isCompany = computed(() => company.isCompany)
 
+// Lecture de l'abonnement échouée (réseau, 5xx) : on ne sait rien de l'essai de ce compte, la page n'en dit
+// donc rien (ni la condition de trajet, ni « une fois par compte »), qui pourraient être faux. Un visiteur non
+// connecté n'a rien à lire : il garde le texte général.
+const subscriptionUnknown = ref(false)
+
 onMounted(async () => {
   const isPendingActivation = await refreshIfPendingActivation(auth, route.query)
   if (isPendingActivation && auth.isProAccount) {
@@ -63,7 +68,8 @@ onMounted(async () => {
   // Un visiteur non connecté n'a pas d'abonnement à lire, et l'appel partirait en 401.
   if (auth.isAuthenticated) {
     await fetchSubscription()
-    if (!trialDays.value) {
+    subscriptionUnknown.value = subscription.value === null
+    if (!subscriptionUnknown.value && !trialDays.value) {
       await company.probe()
     }
   }
@@ -173,7 +179,7 @@ async function onSubscribe(cycle: BillingCycle) {
         </template>
       </p>
       <p
-        v-else
+        v-else-if="!subscriptionUnknown"
         class="stagger mt-4 text-center text-sm text-text-muted"
         style="--i: 2"
         data-test="upgrade-no-trial-note"
