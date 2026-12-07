@@ -5,7 +5,7 @@ const s = {
   listStores: vi.fn(), updateStore: vi.fn(), archiveStore: vi.fn(), listStoreParcels: vi.fn(),
   listMembers: vi.fn(), removeMember: vi.fn(), confirmMember: vi.fn(), rejectMember: vi.fn(),
   changeMemberStore: vi.fn(), memberActivity: vi.fn(), listInviteLinks: vi.fn(), revokeInviteLink: vi.fn(),
-  createInviteLink: vi.fn(),
+  createInviteLink: vi.fn(), inviteMember: vi.fn(),
 }
 vi.mock('@/features/societe/services/storesService', () => ({ storesService: () => s }))
 vi.mock('@/features/societe/services/membersService', () => ({ membersService: () => s }))
@@ -59,13 +59,28 @@ async function mountPage() {
 }
 
 describe('page /societe/magasins/[id]', () => {
-  it('en-tête, onglet Équipe par défaut, Inviter vers l’équipe avec le magasin', async () => {
+  it('en-tête et onglet Équipe par défaut', async () => {
     const w = await mountPage()
     expect(w.get('[data-test="detail-name"]').text()).toBe('Belleville')
     expect(w.get('[data-test="detail-open"]').text()).toBe('Ouvert')
     expect(w.find('[data-test="store-team-tab"]').exists()).toBe(true)
     expect(w.findAll('[data-test^="team-row-"]')).toHaveLength(2)
-    expect(w.get('[data-test="detail-invite"]').attributes('href')).toBe('/societe/equipe?inviter=1&magasin=s1')
+  })
+
+  it('« Inviter » ouvre la modale réglée sur Magasinier et ce magasin ; l’invitation recharge l’équipe', async () => {
+    s.inviteMember.mockResolvedValue({})
+    const w = await mountPage()
+    await w.get('[data-test="detail-invite"]').trigger('click')
+    expect((w.get('[data-test="role-STOREKEEPER"]').element as HTMLInputElement).checked).toBe(true)
+    expect((w.get('[data-test="invite-store-select"]').element as HTMLSelectElement).value).toBe('s1')
+    s.listMembers.mockClear()
+    await w.get('[data-test="invite-username"]').setValue('moussa')
+    await w.get('[data-test="invite-username-form"]').trigger('submit')
+    await flushPromises()
+    expect(s.inviteMember).toHaveBeenCalledWith({ username: 'moussa', role: 'STOREKEEPER', storeId: 's1' })
+    expect(s.listMembers).toHaveBeenCalledTimes(1)
+    await w.get('[data-test="invite-close"]').trigger('click')
+    expect(w.find('[data-test="invite-dialog"]').exists()).toBe(false)
   })
 
   it('les quatre onglets s’ouvrent', async () => {

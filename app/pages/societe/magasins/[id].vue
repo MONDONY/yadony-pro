@@ -8,6 +8,7 @@ import StoreTeamTab from '@/features/societe/components/StoreTeamTab.vue'
 import StoreParcelsTab from '@/features/societe/components/StoreParcelsTab.vue'
 import StoreLinksTab from '@/features/societe/components/StoreLinksTab.vue'
 import StoreSettingsTab from '@/features/societe/components/StoreSettingsTab.vue'
+import InviteMemberDialog from '@/features/societe/components/InviteMemberDialog.vue'
 import type { StoreInput } from '@/features/societe/types/index'
 
 definePageMeta({
@@ -23,6 +24,7 @@ const storeId = String(route.params.id)
 const d = useStoreDetail(storeId)
 type TabKey = 'team' | 'parcels' | 'links' | 'settings'
 const tab = ref<TabKey>('team')
+const showInvite = ref(false)
 const TABS: { key: TabKey; label: string }[] = [
   { key: 'team', label: 'Équipe' },
   { key: 'parcels', label: 'Colis' },
@@ -64,9 +66,7 @@ async function onArchive() {
         </div>
         <div class="flex gap-2">
           <Button variant="outline" data-test="detail-edit" @click="tab = 'settings'">Modifier</Button>
-          <Button as-child data-test="detail-invite">
-            <NuxtLink :to="{ path: '/societe/equipe', query: { inviter: '1', magasin: storeId } }">Inviter</NuxtLink>
-          </Button>
+          <Button data-test="detail-invite" @click="showInvite = true">Inviter</Button>
         </div>
       </div>
 
@@ -123,5 +123,14 @@ async function onArchive() {
         @cancel-archive="d.cancelArchive"
       />
     </template>
+
+    <InviteMemberDialog
+      v-if="showInvite"
+      :stores="d.stores.value"
+      initial-role="STOREKEEPER"
+      :initial-store-id="storeId"
+      @close="showInvite = false"
+      @changed="d.refreshTeam"
+    />
   </div>
 </template>
