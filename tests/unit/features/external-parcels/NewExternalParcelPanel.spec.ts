@@ -19,6 +19,13 @@ vi.mock('@/features/trajets/services/configService', () => ({
   configService: () => ({ fetchContentCategories }),
 }))
 
+const prepareMock = vi.fn()
+vi.mock('@/features/external-parcels/lib/photo', async (orig) => ({
+  ...(await orig<typeof import('@/features/external-parcels/lib/photo')>()),
+  preparePhoto: (f: File) => prepareMock(f),
+}))
+
+import { PhotoError } from '@/features/external-parcels/lib/photo'
 import NewExternalParcelPanel from '@/features/external-parcels/components/NewExternalParcelPanel.vue'
 
 const CATEGORIES = [
@@ -62,10 +69,11 @@ async function fillAll(w: VueWrapper) {
   await fillText(w)
 }
 
-async function mountPanel() {
+async function mountPanel(extra: Record<string, unknown> = {}, attachTo?: HTMLElement) {
   const w = mount(NewExternalParcelPanel, {
-    props: { tripId: 't1' },
+    props: { tripId: 't1', ...extra },
     global: { stubs: { teleport: true } },
+    attachTo,
   })
   await flushPromises()
   return w
@@ -75,6 +83,7 @@ describe('NewExternalParcelPanel', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     fetchContentCategories.mockResolvedValue(CATEGORIES)
+    prepareMock.mockImplementation(async (f: File) => new File(['j'], `${f.name.replace(/\.[^.]+$/, '')}.jpg`, { type: 'image/jpeg' }))
     svc.uploadPhoto.mockResolvedValue('external/t1/1.jpg')
     svc.create.mockResolvedValue(created())
   })
@@ -96,7 +105,9 @@ describe('NewExternalParcelPanel', () => {
     const input = w.get('[data-test="ext-photo-input"]')
     Object.defineProperty(input.element, 'files', { value: [file], configurable: true })
     await input.trigger('change')
-    expect(svc.uploadPhoto).toHaveBeenCalledWith('t1', file)
+    await flushPromises()
+    expect(prepareMock).toHaveBeenCalledWith(file)
+    expect(svc.uploadPhoto).toHaveBeenCalledWith('t1', expect.objectContaining({ name: 'colis.jpg', type: 'image/jpeg' }))
     expect(w.find('[data-test="ext-photo-uploading"]').exists()).toBe(true)
     expect(w.get('[data-test="ext-submit"]').attributes('disabled')).toBeDefined()
     release('external/t1/1.jpg')
@@ -110,24 +121,105 @@ describe('NewExternalParcelPanel', () => {
     const file = photo('glisse.png', 'image/png')
     await w.get('[data-test="ext-photo-zone"]').trigger('drop', { dataTransfer: { files: [file] } })
     await flushPromises()
-    expect(svc.uploadPhoto).toHaveBeenCalledWith('t1', file)
+    expect(svc.uploadPhoto).toHaveBeenCalledWith('t1', expect.objectContaining({ name: 'glisse.jpg' }))
   })
 
-  it('photo trop lourde : message, aucun appel', async () => {
+  it('photo de plus de 30 Mo : message, aucun envoi', async () => {
     const w = await mountPanel()
-    await choosePhoto(w, photo('gros.jpg', 'image/jpeg', 11 * 1024 * 1024))
+    await choosePhoto(w, photo('gros.jpg', 'image/jpeg', 31 * 1024 * 1024))
+    expect(prepareMock).not.toHaveBeenCalled()
     expect(svc.uploadPhoto).not.toHaveBeenCalled()
-    expect(w.get('[data-test="ext-photo-error"]').text()).toContain('10 Mo')
+    expect(w.get('[data-test="ext-photo-error"]').text()).toContain('30 Mo')
   })
 
-  it('mauvais format : message, aucun appel ; HEIC accepté', async () => {
+  it('ce qui n\'est pas une image est refusé ; WebP accepté', async () => {
     const w = await mountPanel()
     await choosePhoto(w, photo('doc.pdf', 'application/pdf'))
     expect(svc.uploadPhoto).not.toHaveBeenCalled()
-    expect(w.get('[data-test="ext-photo-error"]').text()).toContain('JPEG, PNG ou HEIC')
-    await choosePhoto(w, photo('IMG_1.HEIC', ''))
+    expect(w.get('[data-test="ext-photo-error"]').text()).toBe('Format non pris en charge, choisissez une photo JPEG, PNG ou WebP.')
+    await choosePhoto(w, photo('a.webp', 'image/webp'))
     expect(svc.uploadPhoto).toHaveBeenCalledTimes(1)
     expect(w.find('[data-test="ext-photo-error"]').exists()).toBe(false)
+  })
+
+  it('HEIC que le navigateur ne sait pas lire : message clair, aucun envoi', async () => {
+    prepareMock.mockRejectedValueOnce(new PhotoError('Format non pris en charge, choisissez une photo JPEG, PNG ou WebP.'))
+    const w = await mountPanel()
+    await choosePhoto(w, photo('IMG_1.HEIC', 'image/heic'))
+    expect(svc.uploadPhoto).not.toHaveBeenCalled()
+    expect(w.get('[data-test="ext-photo-error"]').text()).toContain('JPEG, PNG ou WebP')
+    expect(w.find('[data-test="ext-photo-ready"]').exists()).toBe(false)
+  })
+
+  it('le fichier envoyé est celui réduit par le navigateur, pas l\'original', async () => {
+    const w = await mountPanel()
+    await choosePhoto(w, photo('grosse.png', 'image/png', 9_000_000))
+    const sent = svc.uploadPhoto.mock.calls[0]![1] as File
+    expect(sent.type).toBe('image/jpeg')
+    expect(sent.name).toBe('grosse.jpg')
+  })
+
+  it.each([
+    [{ status: 413 }, '5 Mo'],
+    [{ status: 422, data: { code: 'FILE_TOO_LARGE' } }, '5 Mo'],
+    [{ status: 422, data: { code: 'INVALID_FILE_TYPE' } }, 'JPEG, PNG ou WebP'],
+  ])('refus du back à l\'envoi %j : message précis', async (err, fragment) => {
+    svc.uploadPhoto.mockRejectedValueOnce(err)
+    const w = await mountPanel()
+    await choosePhoto(w, photo())
+    expect(w.get('[data-test="ext-photo-error"]').text()).toContain(fragment)
+    expect(w.find('[data-test="ext-photo-ready"]').exists()).toBe(false)
+  })
+
+  it('deux photos coup sur coup : la réponse périmée est ignorée, l\'ancien aperçu libéré', async () => {
+    const created: string[] = []
+    const revoked: string[] = []
+    const orig = { c: URL.createObjectURL, r: URL.revokeObjectURL }
+    let n = 0
+    URL.createObjectURL = () => { const u = `blob:${++n}`; created.push(u); return u }
+    URL.revokeObjectURL = (u: string) => { revoked.push(u) }
+    try {
+      const releases: Array<(k: string) => void> = []
+      svc.uploadPhoto.mockImplementation(() => new Promise<string>((r) => { releases.push(r) }))
+      const w = await mountPanel()
+      await choosePhoto(w, photo('premiere.jpg'))
+      await choosePhoto(w, photo('seconde.jpg'))
+      expect(releases).toHaveLength(2)
+      // La seconde finit d'abord ; la première arrive après et ne doit rien écraser.
+      releases[1]!('key-seconde')
+      await flushPromises()
+      expect(w.find('[data-test="ext-photo-uploading"]').exists()).toBe(true) // le premier envoi court encore
+      releases[0]!('key-premiere')
+      await flushPromises()
+      expect(w.find('[data-test="ext-photo-uploading"]').exists()).toBe(false)
+      expect(w.get('[data-test="ext-photo-ready"]').text()).toContain('seconde.jpg')
+      await fillText(w)
+      await w.get('[data-test="ext-form"]').trigger('submit')
+      await flushPromises()
+      expect(svc.create.mock.calls[0]![1].photoKey).toBe('key-seconde')
+      expect(created).toEqual(['blob:1'])
+    } finally {
+      URL.createObjectURL = orig.c
+      URL.revokeObjectURL = orig.r
+    }
+    expect(revoked).toEqual([])
+  })
+
+  it('un nouveau choix libère l\'aperçu de la photo précédente', async () => {
+    const revoked: string[] = []
+    const orig = { c: URL.createObjectURL, r: URL.revokeObjectURL }
+    let n = 0
+    URL.createObjectURL = () => `blob:${++n}`
+    URL.revokeObjectURL = (u: string) => { revoked.push(u) }
+    try {
+      const w = await mountPanel()
+      await choosePhoto(w, photo('a.jpg'))
+      await choosePhoto(w, photo('b.jpg'))
+      expect(revoked).toEqual(['blob:1'])
+    } finally {
+      URL.createObjectURL = orig.c
+      URL.revokeObjectURL = orig.r
+    }
   })
 
   it('échec d\'envoi de la photo : message et nouvel essai possible', async () => {
@@ -255,7 +347,6 @@ describe('NewExternalParcelPanel', () => {
 
   it.each([
     ['external-parcel-trip-not-eligible', 'Ce trajet ne peut pas recevoir de colis hors Yadony.'],
-    ['external-parcel-trip-limit', 'Ce trajet a atteint 50 colis hors Yadony.'],
     ['something-else', "Impossible d'enregistrer le colis. Réessayez."],
   ])('422 %s : message du formulaire', async (code, message) => {
     svc.create.mockRejectedValueOnce({ status: 422, data: { code } })
@@ -264,6 +355,24 @@ describe('NewExternalParcelPanel', () => {
     await w.get('[data-test="ext-form"]').trigger('submit')
     await flushPromises()
     expect(w.get('[data-test="ext-form-error"]').text()).toBe(message)
+  })
+
+  it('plafond de colis : le message du back, sans chiffre en dur', async () => {
+    svc.create.mockRejectedValueOnce({ status: 422, data: { code: 'external-parcel-trip-limit', detail: 'Ce trajet a atteint 80 colis hors Yadony.' } })
+    const w = await mountPanel()
+    await fillAll(w)
+    await w.get('[data-test="ext-form"]').trigger('submit')
+    await flushPromises()
+    expect(w.get('[data-test="ext-form-error"]').text()).toBe('Ce trajet a atteint 80 colis hors Yadony.')
+  })
+
+  it('plafond de colis sans détail : repli sans chiffre', async () => {
+    svc.create.mockRejectedValueOnce({ status: 422, data: { code: 'external-parcel-trip-limit' } })
+    const w = await mountPanel()
+    await fillAll(w)
+    await w.get('[data-test="ext-form"]').trigger('submit')
+    await flushPromises()
+    expect(w.get('[data-test="ext-form-error"]').text()).toBe('Ce trajet a atteint la limite de colis hors Yadony.')
   })
 
   it('422 invalid-photo-key : la photo est à renvoyer', async () => {
@@ -321,5 +430,77 @@ describe('NewExternalParcelPanel', () => {
     const w = await mountPanel()
     await w.get('[data-test="ext-panel-close"]').trigger('click')
     expect(w.emitted('close')).toHaveLength(1)
+  })
+
+  it('indicatifs par défaut : expéditeur sur le pays de départ, destinataire sur celui d\'arrivée', async () => {
+    const w = await mountPanel({ senderCountryCode: 'FR', recipientCountryCode: 'SN' })
+    expect(w.get('[data-test="ext-field-sender-phone"] button[aria-haspopup="listbox"]').text()).toContain('+33')
+    expect(w.get('[data-test="ext-field-recipient-phone"] button[aria-haspopup="listbox"]').text()).toContain('+221')
+    await fillAll(w)
+    await w.get('[data-test="ext-recipient-phone"]').setValue('77 123 45 67')
+    await w.get('[data-test="ext-form"]').trigger('submit')
+    await flushPromises()
+    expect(svc.create.mock.calls[0]![1].recipientPhone).toBe('+221771234567')
+  })
+
+  it('pays absent ou inconnu : la France', async () => {
+    const w = await mountPanel({ senderCountryCode: null, recipientCountryCode: 'ZZ' })
+    expect(w.get('[data-test="ext-field-sender-phone"] button[aria-haspopup="listbox"]').text()).toContain('+33')
+    expect(w.get('[data-test="ext-field-recipient-phone"] button[aria-haspopup="listbox"]').text()).toContain('+33')
+  })
+
+  it('impossible de fermer pendant l\'enregistrement (fond, X, Échap), puis created est émis', async () => {
+    let release!: (p: ExternalParcel) => void
+    svc.create.mockReturnValue(new Promise<ExternalParcel>((r) => { release = r }))
+    const w = await mountPanel({}, document.body)
+    await fillAll(w)
+    await w.get('[data-test="ext-form"]').trigger('submit')
+    expect(w.get('[data-test="ext-panel-close"]').attributes('disabled')).toBeDefined()
+    await w.get('[data-test="ext-panel-backdrop"]').trigger('click')
+    await w.get('[data-test="ext-panel-close"]').trigger('click')
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await flushPromises()
+    expect(w.emitted('close')).toBeUndefined()
+    release(created())
+    await flushPromises()
+    expect(w.emitted('created')).toHaveLength(1)
+    w.unmount()
+  })
+
+  it('fond et Échap ferment hors enregistrement', async () => {
+    const w = await mountPanel({}, document.body)
+    await w.get('[data-test="ext-panel-backdrop"]').trigger('click')
+    expect(w.emitted('close')).toHaveLength(1)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    expect(w.emitted('close')).toHaveLength(2)
+    w.unmount()
+  })
+
+  it('focus posé à l\'ouverture, piégé dans le panneau, rendu à l\'élément d\'origine', async () => {
+    const opener = document.createElement('button')
+    document.body.appendChild(opener)
+    opener.focus()
+    const w = await mountPanel({}, document.body)
+    await flushPromises()
+    const panel = w.get('[role="dialog"]').element as HTMLElement
+    expect(panel.contains(document.activeElement)).toBe(true)
+    expect(document.activeElement).toBe(w.get('[data-test="ext-panel-close"]').element)
+
+    // Tab depuis le dernier élément focalisable revient au premier ; Maj+Tab depuis le premier va au dernier.
+    const items = Array.from(panel.querySelectorAll<HTMLElement>('a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])'))
+      .filter((el) => !el.hasAttribute('disabled'))
+    items[items.length - 1]!.focus()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', cancelable: true }))
+    expect(document.activeElement).toBe(items[0])
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, cancelable: true }))
+    expect(document.activeElement).toBe(items[items.length - 1])
+    // Focus hors du panneau : Tab le ramène dedans.
+    opener.focus()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', cancelable: true }))
+    expect(panel.contains(document.activeElement)).toBe(true)
+
+    w.unmount()
+    expect(document.activeElement).toBe(opener)
+    opener.remove()
   })
 })

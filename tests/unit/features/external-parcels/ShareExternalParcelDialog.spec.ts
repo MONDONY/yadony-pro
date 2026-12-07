@@ -148,4 +148,35 @@ describe('ShareExternalParcelDialog', () => {
     const w = await mountDialog('sender')
     expect(w.text()).not.toMatch(/€|prix|commission|code de retrait/i)
   })
+
+  it('téléphone effacé : ni WhatsApp ni SMS, la copie du lien reste', async () => {
+    vi.stubGlobal('navigator', { ...MOBILE })
+    svc.share.mockResolvedValue({ ...SHARE, senderPhone: null })
+    const w = await mountDialog('sender')
+    expect(w.find('[data-test="share-whatsapp"]').exists()).toBe(false)
+    expect(w.find('[data-test="share-sms"]').exists()).toBe(false)
+    expect(w.find('[data-test="share-copy"]').exists()).toBe(true)
+  })
+
+  it('Échap ferme, le focus est posé dans le dialogue puis rendu à l\'ouverture', async () => {
+    // Réponse en attente : happy-dom perd le focus quand le contenu change, un vrai navigateur le garde.
+    svc.share.mockReturnValue(new Promise(() => {}))
+    const opener = document.createElement('button')
+    document.body.appendChild(opener)
+    opener.focus()
+    const w = mount(ShareExternalParcelDialog, {
+      props: { parcel, audience: 'sender' },
+      global: { stubs: { teleport: true } },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    const dialog = w.get('[role="dialog"]')
+    expect(dialog.attributes('aria-labelledby')).toBeTruthy()
+    expect((dialog.element as HTMLElement).contains(document.activeElement)).toBe(true)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    expect(w.emitted('close')).toHaveLength(1)
+    w.unmount()
+    expect(document.activeElement).toBe(opener)
+    opener.remove()
+  })
 })

@@ -20,10 +20,10 @@ interface BackendExternalParcel {
   weightKg: number | string
   contentCategory: string
   photoUrl?: string | null
-  senderName: string
-  senderPhone: string
-  recipientName: string
-  recipientPhone: string
+  senderName?: string | null
+  senderPhone?: string | null
+  recipientName?: string | null
+  recipientPhone?: string | null
   createdAt: string
   arrivedAt?: string | null
   deliveredAt?: string | null
@@ -39,10 +39,10 @@ function mapParcel(p: BackendExternalParcel): ExternalParcel {
     weightKg: Number.isFinite(weight) ? weight : 0,
     contentCategory: p.contentCategory,
     photoUrl: p.photoUrl ?? null,
-    senderName: p.senderName,
-    senderPhone: p.senderPhone,
-    recipientName: p.recipientName,
-    recipientPhone: p.recipientPhone,
+    senderName: p.senderName ?? null,
+    senderPhone: p.senderPhone ?? null,
+    recipientName: p.recipientName ?? null,
+    recipientPhone: p.recipientPhone ?? null,
     createdAt: p.createdAt,
     arrivedAt: p.arrivedAt ?? null,
     deliveredAt: p.deliveredAt ?? null,

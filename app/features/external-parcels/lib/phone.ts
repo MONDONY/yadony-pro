@@ -1,8 +1,5 @@
-import { COUNTRIES, type Country } from '@/features/auth/data/countries'
+import { COUNTRIES } from '@/features/auth/data/countries'
 import { cleanPhone, internationalForm, toE164 as composeE164 } from '@/features/auth/lib/phone'
-
-/** Pays proposés pour l'indicatif : la liste du portail (connexion par téléphone). */
-export const DIAL_CODES: readonly Country[] = COUNTRIES
 
 /** Chiffres significatifs minimum d'un numéro national, et maximum d'un numéro E.164 (UIT). */
 const MIN_NATIONAL_DIGITS = 6

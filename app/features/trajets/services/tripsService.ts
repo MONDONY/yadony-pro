@@ -70,6 +70,8 @@ interface BackendAnnouncementResponse {
   externalParcelCount?: number | null
   externalParcelKg?: number | string | null
   reservedKg?: number | string | null
+  departureCountryCode?: string | null
+  arrivalCountryCode?: string | null
   acceptedContentTypes: string[]
   refusedTypes: string[]
   acceptedPaymentMethods: string[]
@@ -170,6 +172,8 @@ function mapBackendToTrip(a: BackendAnnouncementResponse): Trip {
     externalParcelCount: numberOrNull(a.externalParcelCount),
     externalParcelKg: numberOrNull(a.externalParcelKg),
     reservedKg: numberOrNull(a.reservedKg),
+    departureCountryCode: a.departureCountryCode ?? null,
+    arrivalCountryCode: a.arrivalCountryCode ?? null,
     createdAt: a.createdAt,
   }
 }

@@ -20,10 +20,11 @@ export interface ExternalParcel {
   weightKg: number
   contentCategory: string
   photoUrl: string | null
-  senderName: string
-  senderPhone: string
-  recipientName: string
-  recipientPhone: string
+  /** Nuls une fois les données personnelles effacées (colis ancien). */
+  senderName: string | null
+  senderPhone: string | null
+  recipientName: string | null
+  recipientPhone: string | null
   createdAt: string
   arrivedAt: string | null
   deliveredAt: string | null
@@ -35,8 +36,8 @@ export interface ExternalParcelShare {
   appUrl: string
   senderMessage: string
   recipientArrivalMessage: string
-  senderPhone: string
-  recipientPhone: string
+  senderPhone: string | null
+  recipientPhone: string | null
 }
 
 /** Corps de `POST /announcements/{id}/external-parcels` ; téléphones en E.164. */

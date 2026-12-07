@@ -65,8 +65,7 @@ describe('canAddExternalParcel', () => {
     expect(canAddExternalParcel(trip({ availableWeightKg: null, volumeCapacityM3: 12, availableVolumeM3: 5 }))).toBe(false)
   })
 
-  it('faux pour un trajet dédié ou avec des kilos réservés', () => {
-    expect(canAddExternalParcel(trip({ isDedicated: true }))).toBe(false)
+  it('faux pour un trajet avec une part réservée à la négociation', () => {
     expect(canAddExternalParcel(trip({ reservedKg: 5 }))).toBe(false)
     expect(canAddExternalParcel(trip({ reservedKg: 0 }))).toBe(true)
   })
@@ -90,12 +89,22 @@ describe('actions sur un colis', () => {
     for (const s of ['DELIVERED', 'RETURNED', 'CANCELLED', 'UNKNOWN'] as const) expect(canReturn(parcel(s))).toBe(false)
   })
 
-  it('canCancel avant arrivée, sur un trajet ACTIVE ou FULL', () => {
-    expect(canCancel(parcel('AT_DEPARTURE_STORE'), 'ACTIVE')).toBe(true)
-    expect(canCancel(parcel('WITH_TRAVELER'), 'FULL')).toBe(true)
-    expect(canCancel(parcel('WITH_TRAVELER'), 'IN_PROGRESS')).toBe(false)
-    expect(canCancel(parcel('ARRIVED'), 'ACTIVE')).toBe(false)
-    expect(canCancel(parcel('DELIVERED'), 'ACTIVE')).toBe(false)
+  it('canCancel avant arrivée, sur un trajet ACTIVE ou FULL pas encore parti', () => {
+    const now = new Date(2026, 11, 7, 15, 0)
+    const t = (status: Trip['status'], departureDate = '2026-12-20') => ({ status, departureDate })
+    expect(canCancel(parcel('AT_DEPARTURE_STORE'), t('ACTIVE'), now)).toBe(true)
+    expect(canCancel(parcel('WITH_TRAVELER'), t('FULL'), now)).toBe(true)
+    expect(canCancel(parcel('WITH_TRAVELER'), t('IN_PROGRESS'), now)).toBe(false)
+    expect(canCancel(parcel('ARRIVED'), t('ACTIVE'), now)).toBe(false)
+    expect(canCancel(parcel('DELIVERED'), t('ACTIVE'), now)).toBe(false)
+  })
+
+  it('canCancel : refusé dès que le jour de départ est passé, permis le jour même', () => {
+    const now = new Date(2026, 11, 7, 15, 0)
+    expect(canCancel(parcel('WITH_TRAVELER'), { status: 'ACTIVE', departureDate: '2026-12-06' }, now)).toBe(false)
+    expect(canCancel(parcel('WITH_TRAVELER'), { status: 'ACTIVE', departureDate: '2026-12-07' }, now)).toBe(true)
+    expect(canCancel(parcel('WITH_TRAVELER'), { status: 'ACTIVE', departureDate: '2026-12-07T10:00:00' }, now)).toBe(true)
+    expect(canCancel(parcel('WITH_TRAVELER'), { status: 'ACTIVE', departureDate: '2027-01-02' }, now)).toBe(true)
   })
 
   it('isOpen tant que le colis n\'est pas clos', () => {

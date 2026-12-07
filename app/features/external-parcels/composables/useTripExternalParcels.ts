@@ -1,8 +1,12 @@
 import { ref } from 'vue'
+import { extractProblem } from '@/lib/apiError'
 import { externalParcelsService } from '@/features/external-parcels/services/externalParcelsService'
 import type { ExternalParcel, ExternalParcelAction } from '@/features/external-parcels/types'
 
 export type ExternalParcelsStatus = 'idle' | 'loading' | 'loaded' | 'unavailable' | 'error'
+
+/** `done` : fait ; `conflict` : le colis avait déjà changé (liste relue) ; `failed` : échec. */
+export type ActionResult = 'done' | 'conflict' | 'failed'
 
 function httpStatus(err: unknown): number | null {
   const e = err as { status?: number; statusCode?: number; response?: { status?: number } } | null | undefined
@@ -34,23 +38,24 @@ export function useTripExternalParcels(tripId: string) {
     parcels.value = [parcel, ...parcels.value]
   }
 
-  /** Déclare un colis livré, rendu ou annulé ; false si l'action n'a pas abouti. */
-  async function act(parcelId: string, action: ExternalParcelAction): Promise<boolean> {
-    if (busyId.value) return false
+  /** Déclare un colis livré, rendu ou annulé. */
+  async function act(parcelId: string, action: ExternalParcelAction): Promise<ActionResult> {
+    if (busyId.value) return 'failed'
     busyId.value = parcelId
     actionError.value = null
     try {
       const updated = await svc.transition(parcelId, action)
       parcels.value = parcels.value.map((p) => (p.id === parcelId ? updated : p))
-      return true
+      return 'done'
     } catch (e) {
       if (httpStatus(e) === 409) {
-        actionError.value = 'Ce colis a déjà changé.'
+        // Le back dit pourquoi (colis déjà livré, trajet parti…) : son message prime.
+        actionError.value = extractProblem(e).detail || 'Ce colis a déjà changé.'
         await load()
-      } else {
-        actionError.value = 'Action impossible pour le moment. Réessayez.'
+        return 'conflict'
       }
-      return false
+      actionError.value = 'Action impossible pour le moment. Réessayez.'
+      return 'failed'
     } finally {
       busyId.value = null
     }

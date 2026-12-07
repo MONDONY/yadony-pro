@@ -30,6 +30,7 @@ function fakeTrip(extra: Record<string, unknown> = {}) {
     pickupAddress: { label: '12 rue de la Paix', lat: 48.86, lng: 2.33 },
     deliveryAddress: { label: 'Aéroport DSS', lat: 14.73, lng: -17.49 },
     availableKg: 14, totalKg: 40, pricePerKg: 7, capacityUnit: 'KG_EXACT',
+    departureCountryCode: 'FR', arrivalCountryCode: 'SN',
     acceptedContentTypes: ['Vêtements'], refusedTypes: [],
     senderNote: null, cashAccepted: false, acceptedPaymentMethods: ['STRIPE'],
     handoverDeadline: '2026-12-28T09:30:00Z',
@@ -39,6 +40,12 @@ function fakeTrip(extra: Record<string, unknown> = {}) {
     ...extra,
   }
 }
+
+// PNG 1 x 1 valide : le portail décode et réduit la photo dans le navigateur avant l'envoi.
+const PNG_1X1 = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+)
 
 const EXISTING_PARCEL = {
   id: 'ext-1', announcementId: 'trip-1', trackingNumber: 'YD-EXT-0001', status: 'WITH_TRAVELER',
@@ -59,6 +66,7 @@ async function mockApi(page: Page, opts: { withExternal: boolean }) {
   const externalCalls: string[] = []
   const parcels = opts.withExternal ? [{ ...EXISTING_PARCEL }] : []
   const created: Array<Record<string, unknown>> = []
+  const photoUploads: string[] = []
 
   const detail = () => fakeTrip(opts.withExternal
     ? {
@@ -77,6 +85,7 @@ async function mockApi(page: Page, opts: { withExternal: boolean }) {
     const url = route.request().url()
     externalCalls.push(`${route.request().method()} ${new URL(url).pathname}`)
     if (url.includes('/external-parcels/photos')) {
+      photoUploads.push(route.request().postData() ?? '')
       await route.fulfill({
         status: 200, contentType: 'application/json',
         body: JSON.stringify({ key: 'external-parcels/trip-1/1.jpg', url: 'https://cdn.test/1.jpg' }),
@@ -141,7 +150,7 @@ async function mockApi(page: Page, opts: { withExternal: boolean }) {
     })
   })
 
-  return { externalCalls, created }
+  return { externalCalls, created, photoUploads }
 }
 
 /** /cockpit puis navigation interne (sans rechargement) vers l'onglet Colis du trajet. */
@@ -161,7 +170,7 @@ test.describe('Colis hors Yadony sur un trajet', () => {
   })
 
   test('la section liste les colis, un nouveau colis s\'enregistre puis se partage', async ({ page }) => {
-    const { externalCalls, created } = await mockApi(page, { withExternal: true })
+    const { externalCalls, created, photoUploads } = await mockApi(page, { withExternal: true })
     await gotoTripBids(page)
 
     const section = page.locator('[data-test="external-parcels-section"]')
@@ -177,15 +186,22 @@ test.describe('Colis hors Yadony sur un trajet', () => {
     await expect(panel).toContainText('Nouveau colis hors Yadony')
 
     await panel.locator('[data-test="ext-photo-input"]').setInputFiles({
-      name: 'colis.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('fake-jpeg'),
+      name: 'colis.png', mimeType: 'image/png', buffer: PNG_1X1,
     })
-    await expect(panel.locator('[data-test="ext-photo-ready"]')).toContainText('colis.jpg')
+    await expect(panel.locator('[data-test="ext-photo-ready"]')).toContainText('colis.png')
+    // Le back n'accepte que JPEG, PNG ou WebP de 5 Mo au plus : le navigateur envoie un JPEG réduit.
+    expect(photoUploads).toHaveLength(1)
+    expect(photoUploads[0]).toContain('filename="colis.jpg"')
+    expect(photoUploads[0]).toContain('image/jpeg')
+    // Indicatifs par défaut : France au départ, Sénégal à l'arrivée.
+    await expect(panel.locator('[data-test="ext-field-sender-phone"] button[aria-haspopup="listbox"]')).toContainText('+33')
+    await expect(panel.locator('[data-test="ext-field-recipient-phone"] button[aria-haspopup="listbox"]')).toContainText('+221')
     await panel.locator('[data-test="ext-weight"]').fill('5,5')
     await panel.locator('[data-test="ext-category"]').selectOption('Vêtements')
     await panel.locator('[data-test="ext-sender-name"]').fill('Awa Diop')
     await panel.locator('[data-test="ext-sender-phone"]').fill('06 12 34 56 78')
     await panel.locator('[data-test="ext-recipient-name"]').fill('Moussa Diop')
-    await panel.locator('[data-test="ext-recipient-phone"]').fill('+221 77 123 45 67')
+    await panel.locator('[data-test="ext-recipient-phone"]').fill('77 123 45 67')
     await panel.locator('[data-test="ext-submit"]').click()
 
     // Le colis est enregistré, avec des téléphones en E.164, puis le partage à l'expéditeur s'ouvre.

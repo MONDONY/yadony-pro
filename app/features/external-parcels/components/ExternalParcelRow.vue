@@ -5,11 +5,11 @@ import ExternalBadge from '@/features/external-parcels/components/ExternalBadge.
 import { canCancel, canDeliver, canReturn, isOpen } from '@/features/external-parcels/lib/rules'
 import { STATUS_LABELS, STATUS_VARIANTS, formatKg } from '@/features/external-parcels/lib/labels'
 import type { ExternalParcel } from '@/features/external-parcels/types'
-import type { TripStatus } from '@/features/trajets/types/index'
+import type { Trip } from '@/features/trajets/types/index'
 
 const props = defineProps<{
   parcel: ExternalParcel
-  tripStatus: TripStatus
+  trip: Pick<Trip, 'status' | 'departureDate'>
   busy?: boolean
 }>()
 
@@ -22,6 +22,9 @@ const emit = defineEmits<{
 }>()
 
 const p = computed(() => props.parcel)
+// Données personnelles effacées : un libellé de repli, jamais « Pour  · ».
+const recipient = computed(() => p.value.recipientName?.trim() || 'Destinataire effacé')
+const forLine = computed(() => (p.value.recipientName?.trim() ? `Pour ${recipient.value}` : recipient.value))
 const btn = 'h-8 px-2.5 rounded-btn border text-xs font-medium whitespace-nowrap transition-colors disabled:opacity-50'
 </script>
 
@@ -30,7 +33,7 @@ const btn = 'h-8 px-2.5 rounded-btn border text-xs font-medium whitespace-nowrap
     <td class="px-4 py-3">
       <p class="font-medium text-text">{{ p.contentCategory }}</p>
       <p class="text-xs text-text-muted">
-        Pour {{ p.recipientName }} · <span class="font-mono tabular-nums">{{ p.trackingNumber }}</span>
+        {{ forLine }} · <span class="font-mono tabular-nums">{{ p.trackingNumber }}</span>
       </p>
     </td>
     <td class="px-4 py-3"><ExternalBadge /></td>
@@ -79,7 +82,7 @@ const btn = 'h-8 px-2.5 rounded-btn border text-xs font-medium whitespace-nowrap
           Rendu à l'expéditeur
         </button>
         <button
-          v-if="canCancel(p, tripStatus)"
+          v-if="canCancel(p, trip)"
           type="button"
           :data-test="`ext-cancel-${p.id}`"
           :disabled="busy"

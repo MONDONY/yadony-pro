@@ -226,10 +226,11 @@ export interface Trip {
    */
   externalParcelCount?: number | null
   externalParcelKg?: number | null
-  /** Kilos réservés à un expéditeur (trajet dédié) ; un colis hors Yadony n'y est pas accepté. */
+  /** Part réservée à la négociation (trajet dédié) : un colis hors Yadony n'y est pas accepté. */
   reservedKg?: number | null
-  /** Trajet dédié à une demande ; non servi par le back à ce jour, le refus 422 fait foi. */
-  isDedicated?: boolean
+  /** Pays ISO-2 de départ et d'arrivée ; absents sur un ancien contrat. */
+  departureCountryCode?: string | null
+  arrivalCountryCode?: string | null
   createdAt: string
 }
 

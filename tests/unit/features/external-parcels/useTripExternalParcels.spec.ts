@@ -66,26 +66,35 @@ describe('useTripExternalParcels', () => {
     expect(status.value).toBe('error')
   })
 
-  it('act : remplace le colis par sa version à jour et rend true', async () => {
+  it('act : remplace le colis par sa version à jour et rend done', async () => {
     svc.listForTrip.mockResolvedValue([parcel(), parcel({ id: 'p2' })])
     svc.transition.mockResolvedValue(parcel({ status: 'DELIVERED' }))
     const { parcels, load, act, actionError } = useTripExternalParcels('t1')
     await load()
-    expect(await act('p1', 'deliver')).toBe(true)
+    expect(await act('p1', 'deliver')).toBe('done')
     expect(svc.transition).toHaveBeenCalledWith('p1', 'deliver')
     expect(parcels.value[0]!.status).toBe('DELIVERED')
     expect(parcels.value[1]!.status).toBe('WITH_TRAVELER')
     expect(actionError.value).toBeNull()
   })
 
-  it('act : 409 relit la liste, rend false avec « Ce colis a déjà changé. »', async () => {
+  it('act : 409 relit la liste, rend conflict avec « Ce colis a déjà changé. »', async () => {
     svc.listForTrip.mockResolvedValueOnce([parcel()]).mockResolvedValueOnce([parcel({ status: 'DELIVERED' })])
     svc.transition.mockRejectedValue({ status: 409, data: { code: 'external-parcel-invalid-transition' } })
     const { parcels, load, act, actionError } = useTripExternalParcels('t1')
     await load()
-    expect(await act('p1', 'cancel')).toBe(false)
+    expect(await act('p1', 'cancel')).toBe('conflict')
     expect(actionError.value).toBe('Ce colis a déjà changé.')
     expect(parcels.value[0]!.status).toBe('DELIVERED')
+  })
+
+  it('act : sur un 409, le détail du back remplace le texte générique', async () => {
+    svc.listForTrip.mockResolvedValue([parcel()])
+    svc.transition.mockRejectedValue({ status: 409, data: { code: 'external-parcel-invalid-transition', detail: 'Le trajet est déjà parti.' } })
+    const { load, act, actionError } = useTripExternalParcels('t1')
+    await load()
+    expect(await act('p1', 'cancel')).toBe('conflict')
+    expect(actionError.value).toBe('Le trajet est déjà parti.')
   })
 
   it('act : une autre erreur rend false avec un message générique', async () => {
@@ -93,7 +102,7 @@ describe('useTripExternalParcels', () => {
     svc.transition.mockRejectedValue({ status: 500 })
     const { load, act, actionError } = useTripExternalParcels('t1')
     await load()
-    expect(await act('p1', 'return')).toBe(false)
+    expect(await act('p1', 'return')).toBe('failed')
     expect(actionError.value).toBe('Action impossible pour le moment. Réessayez.')
   })
 
@@ -105,9 +114,9 @@ describe('useTripExternalParcels', () => {
     await load()
     const first = act('p1', 'deliver')
     expect(busyId.value).toBe('p1')
-    expect(await act('p1', 'deliver')).toBe(false)
+    expect(await act('p1', 'deliver')).toBe('failed')
     release(parcel({ status: 'DELIVERED' }))
-    expect(await first).toBe(true)
+    expect(await first).toBe('done')
     expect(busyId.value).toBeNull()
     expect(svc.transition).toHaveBeenCalledTimes(1)
   })

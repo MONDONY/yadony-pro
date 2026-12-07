@@ -28,7 +28,7 @@ function trip(over: Partial<Trip> = {}): Trip {
     id: 't1', status: 'ACTIVE',
     departureCity: { placeId: '', label: 'Paris', lat: 0, lng: 0 },
     arrivalCity: { placeId: '', label: 'Dakar', lat: 0, lng: 0 },
-    departureDate: '2026-12-20', departureTime: null, arrivalTime: null, arrivalDate: null,
+    departureDate: '2099-12-20', departureTime: null, arrivalTime: null, arrivalDate: null,
     transportMode: 'PLANE',
     pickupPlace: { placeId: '', label: 'a', lat: 0, lng: 0 },
     dropoffPlace: { placeId: '', label: 'b', lat: 0, lng: 0 },
@@ -158,6 +158,7 @@ describe('ExternalParcelsSection', () => {
     await w.get('[data-test="ext-return-a"]').trigger('click')
     expect(svc.transition).not.toHaveBeenCalled()
     expect(w.get('[data-test="external-confirm"]').text()).toContain("Rendre ce colis à l'expéditeur")
+    expect(w.get('[role="dialog"]').attributes('aria-labelledby')).toBeTruthy()
     await w.get('[data-test="external-confirm-cancel"]').trigger('click')
     expect(w.find('[data-test="external-confirm"]').exists()).toBe(false)
     expect(svc.transition).not.toHaveBeenCalled()
@@ -190,7 +191,52 @@ describe('ExternalParcelsSection', () => {
     await flushPromises()
     expect(w.get('[data-test="external-error"]').text()).toBe('Ce colis a déjà changé.')
     expect(w.get('[data-test="external-row-c"]').text()).toContain('Livré')
+    // Les kilos du trajet ont pu bouger : le parent relit aussi le trajet.
+    expect(w.emitted('changed')).toHaveLength(1)
+  })
+
+  it('409 avec un détail du back : ce détail est affiché', async () => {
+    svc.listForTrip.mockResolvedValue([parcel('c', 'ARRIVED')])
+    svc.transition.mockRejectedValue({ status: 409, data: { code: 'external-parcel-invalid-transition', detail: 'Ce colis est déjà livré.' } })
+    const w = await mountSection(trip())
+    await w.get('[data-test="ext-deliver-c"]').trigger('click')
+    await flushPromises()
+    expect(w.get('[data-test="external-error"]').text()).toBe('Ce colis est déjà livré.')
+  })
+
+  it('une action en échec ne prévient pas le parent', async () => {
+    svc.listForTrip.mockResolvedValue([parcel('c', 'ARRIVED')])
+    svc.transition.mockRejectedValue({ status: 500 })
+    const w = await mountSection(trip())
+    await w.get('[data-test="ext-deliver-c"]').trigger('click')
+    await flushPromises()
     expect(w.emitted('changed')).toBeUndefined()
+  })
+
+  it('« Annuler » disparaît quand le jour de départ est passé', async () => {
+    svc.listForTrip.mockResolvedValue([parcel('b', 'WITH_TRAVELER')])
+    const w = await mountSection(trip({ departureDate: '2020-01-01' }))
+    expect(w.find('[data-test="ext-cancel-b"]').exists()).toBe(false)
+    expect(w.find('[data-test="ext-return-b"]').exists()).toBe(true)
+  })
+
+  it('données effacées : libellé de repli, jamais « Pour  · »', async () => {
+    svc.listForTrip.mockResolvedValue([parcel('z', 'WITH_TRAVELER', { recipientName: null, senderName: null, recipientPhone: null, senderPhone: null })])
+    const w = await mountSection(trip())
+    const text = w.get('[data-test="external-row-z"]').text()
+    expect(text).toContain('Destinataire effacé')
+    expect(text).not.toMatch(/Pour\s+·/)
+    expect(text).not.toContain('null')
+  })
+
+  it('le panneau reçoit les pays du trajet : Paris vers Dakar, destinataire en +221', async () => {
+    svc.listForTrip.mockResolvedValue([])
+    const w = await mountSection(trip({ departureCountryCode: 'FR', arrivalCountryCode: 'SN' }))
+    await w.get('[data-test="btn-new-external-parcel"]').trigger('click')
+    const sender = w.get('[data-test="ext-field-sender-phone"]').get('button[aria-haspopup="listbox"]')
+    const recipient = w.get('[data-test="ext-field-recipient-phone"]').get('button[aria-haspopup="listbox"]')
+    expect(sender.text()).toContain('+33')
+    expect(recipient.text()).toContain('+221')
   })
 
   it('404 : la section est masquée sans erreur', async () => {

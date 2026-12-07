@@ -54,8 +54,9 @@ const CONFIRM_COPY = {
 } as const
 
 async function run(parcelId: string, action: 'deliver' | 'return' | 'cancel') {
-  const ok = await act(parcelId, action)
-  if (ok) emit('changed')
+  const result = await act(parcelId, action)
+  // Un conflit relit déjà la liste : les kilos du trajet ont pu bouger eux aussi.
+  if (result !== 'failed') emit('changed')
 }
 
 /** Partage en cours : on prévient l'expéditeur après la création, le destinataire à l'arrivée. */
@@ -140,7 +141,7 @@ async function onConfirm() {
             v-for="p in parcels"
             :key="p.id"
             :parcel="p"
-            :trip-status="trip.status"
+            :trip="trip"
             :busy="busyId === p.id"
             @deliver="run(p.id, 'deliver')"
             @notify="sharing = { parcel: p, audience: 'recipient' }"
@@ -155,6 +156,8 @@ async function onConfirm() {
     <NewExternalParcelPanel
       v-if="panelOpen"
       :trip-id="trip.id"
+      :sender-country-code="trip.departureCountryCode"
+      :recipient-country-code="trip.arrivalCountryCode"
       @close="panelOpen = false"
       @created="onCreated"
     />

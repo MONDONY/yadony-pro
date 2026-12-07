@@ -1,9 +1,11 @@
 <!-- app/features/external-parcels/components/NewExternalParcelPanel.vue -->
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { extractProblem } from '@/lib/apiError'
 import { ImagePlus, Loader2, X } from 'lucide-vue-next'
 import { Field, Input } from '@/components/ui/input'
 import PhoneField from '@/features/external-parcels/components/PhoneField.vue'
+import { useDialogFocus } from '@/features/external-parcels/composables/useDialogFocus'
 import { externalParcelsService, problemCode, problemExtension } from '@/features/external-parcels/services/externalParcelsService'
 import { configService, type ContentCategory } from '@/features/trajets/services/configService'
 import { toE164 } from '@/features/external-parcels/lib/phone'
@@ -11,13 +13,18 @@ import { formatNumber } from '@/features/external-parcels/lib/labels'
 import {
   MAX_CATEGORY_LENGTH,
   MAX_NAME_LENGTH,
-  checkPhoto,
   parseWeightKg,
 } from '@/features/external-parcels/lib/validation'
-import { DEFAULT_COUNTRY, type Country } from '@/features/auth/data/countries'
+import { PhotoError, checkPhotoChoice, preparePhoto, uploadErrorMessage } from '@/features/external-parcels/lib/photo'
+import { DEFAULT_COUNTRY, countryForCode, type Country } from '@/features/auth/data/countries'
 import type { ExternalParcel } from '@/features/external-parcels/types'
 
-const props = defineProps<{ tripId: string }>()
+const props = defineProps<{
+  tripId: string
+  /** Pays de départ et d'arrivée du trajet : indicatifs par défaut de l'expéditeur et du destinataire. */
+  senderCountryCode?: string | null
+  recipientCountryCode?: string | null
+}>()
 const emit = defineEmits<{
   close: []
   created: [parcel: ExternalParcel]
@@ -30,10 +37,10 @@ const form = reactive({
   category: '',
   senderName: '',
   senderPhone: '',
-  senderCountry: DEFAULT_COUNTRY as Country,
+  senderCountry: (countryForCode(props.senderCountryCode ?? '') ?? DEFAULT_COUNTRY) as Country,
   recipientName: '',
   recipientPhone: '',
-  recipientCountry: DEFAULT_COUNTRY as Country,
+  recipientCountry: (countryForCode(props.recipientCountryCode ?? '') ?? DEFAULT_COUNTRY) as Country,
 })
 
 type FieldKey = 'weight' | 'category' | 'sender-name' | 'sender-phone' | 'recipient-name' | 'recipient-phone'
@@ -46,7 +53,11 @@ const photoKey = ref<string | null>(null)
 const photoName = ref<string | null>(null)
 const photoPreview = ref<string | null>(null)
 const photoError = ref<string | null>(null)
-const uploading = ref(false)
+const pendingUploads = ref(0)
+/** Vrai tant qu'un envoi est en cours : le dernier fini lève l'indicateur. */
+const uploading = computed(() => pendingUploads.value > 0)
+/** Numéro du dernier fichier choisi : la réponse d'un envoi périmé est ignorée. */
+let uploadToken = 0
 const dragging = ref(false)
 
 // Natures : liste du portail ; saisie libre si elle ne charge pas.
@@ -69,19 +80,27 @@ onBeforeUnmount(revokePreview)
 
 async function handleFile(file: File | undefined) {
   if (!file) return
-  photoError.value = checkPhoto(file)
-  if (photoError.value) return
-  uploading.value = true
+  const token = ++uploadToken
+  photoError.value = checkPhotoChoice(file)
+  // Nouveau choix : l'ancienne photo et son aperçu ne valent plus.
   revokePreview()
   photoKey.value = null
+  photoName.value = null
+  if (photoError.value) return
+  pendingUploads.value++
   try {
-    photoKey.value = await svc.uploadPhoto(props.tripId, file)
+    const ready = await preparePhoto(file)
+    if (token !== uploadToken) return
+    const key = await svc.uploadPhoto(props.tripId, ready)
+    if (token !== uploadToken) return
+    photoKey.value = key
     photoName.value = file.name
-    if (typeof URL.createObjectURL === 'function') photoPreview.value = URL.createObjectURL(file)
-  } catch {
-    photoError.value = "Envoi de la photo impossible. Réessayez."
+    if (typeof URL.createObjectURL === 'function') photoPreview.value = URL.createObjectURL(ready)
+  } catch (e) {
+    if (token !== uploadToken) return
+    photoError.value = e instanceof PhotoError ? e.userMessage : uploadErrorMessage(e)
   } finally {
-    uploading.value = false
+    pendingUploads.value--
   }
 }
 
@@ -176,7 +195,8 @@ function applyServerError(e: unknown) {
       formError.value = 'Ce trajet ne peut pas recevoir de colis hors Yadony.'
       break
     case 'external-parcel-trip-limit':
-      formError.value = 'Ce trajet a atteint 50 colis hors Yadony.'
+      // Le plafond est celui du back : son message le chiffre.
+      formError.value = extractProblem(e).detail || 'Ce trajet a atteint la limite de colis hors Yadony.'
       break
     default:
       formError.value = "Impossible d'enregistrer le colis. Réessayez."
@@ -184,13 +204,23 @@ function applyServerError(e: unknown) {
 }
 
 const canSubmit = computed(() => !submitting.value && !uploading.value)
+
+const panel = ref<HTMLElement | null>(null)
+
+/** Fond, X, Échap : sans effet pendant l'enregistrement, pour ne pas perdre la réponse du back. */
+function requestClose() {
+  if (!submitting.value) emit('close')
+}
+useDialogFocus(panel, requestClose)
 </script>
 
 <template>
   <Teleport to="body">
     <div class="fixed inset-0 z-50 flex justify-end" data-test="ext-panel">
-      <div class="absolute inset-0 bg-black/60 backdrop-blur-sm" @click="emit('close')" />
+      <div class="absolute inset-0 bg-black/60 backdrop-blur-sm" data-test="ext-panel-backdrop" @click="requestClose" />
       <aside
+        ref="panel"
+        tabindex="-1"
         class="relative flex h-full w-full max-w-md flex-col border-l border-border bg-surface shadow-pop"
         role="dialog"
         aria-modal="true"
@@ -203,7 +233,8 @@ const canSubmit = computed(() => !submitting.value && !uploading.value)
             data-test="ext-panel-close"
             class="rounded-btn p-1 text-text-muted hover:bg-surface-el hover:text-text transition-colors"
             aria-label="Fermer"
-            @click="emit('close')"
+            :disabled="submitting"
+            @click="requestClose"
           >
             <X class="w-4 h-4" />
           </button>
@@ -226,7 +257,7 @@ const canSubmit = computed(() => !submitting.value && !uploading.value)
               >
                 <input
                   type="file"
-                  accept="image/jpeg,image/png,image/heic,image/heif,.heic,.heif"
+                  accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
                   class="sr-only"
                   data-test="ext-photo-input"
                   @change="onPhotoChange"
@@ -237,7 +268,7 @@ const canSubmit = computed(() => !submitting.value && !uploading.value)
                 <span v-if="uploading" class="text-sm text-text-muted" data-test="ext-photo-uploading">Envoi de la photo…</span>
                 <span v-else-if="photoKey" class="text-sm text-text" data-test="ext-photo-ready">{{ photoName }}</span>
                 <span v-else class="text-sm text-text-muted">Déposer une photo</span>
-                <span class="text-xs text-text-subtle">JPEG, PNG ou HEIC, 10 Mo au maximum</span>
+                <span class="text-xs text-text-subtle">JPEG, PNG ou WebP, réduite automatiquement avant l'envoi</span>
               </label>
               <p v-if="photoError" class="text-xs text-danger" data-test="ext-photo-error">{{ photoError }}</p>
             </div>

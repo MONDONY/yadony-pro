@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { toE164, DIAL_CODES } from '@/features/external-parcels/lib/phone'
+import { toE164 } from '@/features/external-parcels/lib/phone'
 
 describe('toE164 (colis hors Yadony)', () => {
   it('compose le numéro avec l\'indicatif choisi', () => {
@@ -32,12 +32,5 @@ describe('toE164 (colis hors Yadony)', () => {
   it('refuse un numéro trop long ou avec des lettres', () => {
     expect(toE164('+33', '1234567890123456')).toBeNull()
     expect(toE164('+33', '06 12 ab 56 78')).toBeNull()
-  })
-})
-
-describe('DIAL_CODES', () => {
-  it('reprend les pays du portail, avec France, Sénégal, Côte d\'Ivoire en tête', () => {
-    expect(DIAL_CODES.length).toBeGreaterThan(10)
-    expect(DIAL_CODES.slice(0, 3).map((c) => c.dial)).toEqual(['+33', '+221', '+225'])
   })
 })

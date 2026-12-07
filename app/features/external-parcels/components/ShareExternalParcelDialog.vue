@@ -1,6 +1,7 @@
 <!-- app/features/external-parcels/components/ShareExternalParcelDialog.vue -->
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useDialogFocus } from '@/features/external-parcels/composables/useDialogFocus'
 import { Check, Copy, Loader2, MessageCircle, Smartphone, X } from 'lucide-vue-next'
 import { externalParcelsService } from '@/features/external-parcels/services/externalParcelsService'
 import { canOpenSms, smsUrl, whatsAppUrl } from '@/features/external-parcels/lib/shareLinks'
@@ -14,6 +15,8 @@ const props = defineProps<{
 const emit = defineEmits<{ close: [] }>()
 
 const svc = externalParcelsService()
+const dialog = ref<HTMLElement | null>(null)
+useDialogFocus(dialog, () => emit('close'))
 const share = ref<ExternalParcelShare | null>(null)
 const loading = ref(false)
 const state = ref<'ok' | 'gone' | 'error'>('ok')
@@ -25,12 +28,13 @@ const message = computed(() => {
   if (!share.value) return ''
   return props.audience === 'sender' ? share.value.senderMessage : share.value.recipientArrivalMessage
 })
+// Téléphone effacé : pas de WhatsApp ni de SMS, il reste la copie du lien.
 const phone = computed(() => {
-  if (!share.value) return ''
-  return props.audience === 'sender' ? share.value.senderPhone : share.value.recipientPhone
+  if (!share.value) return null
+  return (props.audience === 'sender' ? share.value.senderPhone : share.value.recipientPhone) || null
 })
-const whatsApp = computed(() => whatsAppUrl(phone.value, message.value))
-const sms = computed(() => (canOpenSms() ? smsUrl(phone.value, message.value) : null))
+const whatsApp = computed(() => (phone.value ? whatsAppUrl(phone.value, message.value) : null))
+const sms = computed(() => (phone.value && canOpenSms() ? smsUrl(phone.value, message.value) : null))
 
 async function load() {
   loading.value = true
@@ -68,10 +72,11 @@ const action = 'flex h-10 items-center justify-center gap-2 rounded-btn border b
     <div
       class="fixed inset-0 z-50 flex items-center justify-center p-4"
       data-test="share-dialog"
-      @click.self="emit('close')"
     >
       <div class="absolute inset-0 bg-black/60 backdrop-blur-sm" @click="emit('close')" />
       <div
+        ref="dialog"
+        tabindex="-1"
         class="relative w-full max-w-md space-y-4 rounded-card border border-border bg-surface p-6 shadow-pop"
         role="dialog"
         aria-modal="true"
@@ -120,6 +125,7 @@ const action = 'flex h-10 items-center justify-center gap-2 rounded-btn border b
 
           <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <a
+              v-if="whatsApp"
               :href="whatsApp"
               target="_blank"
               rel="noopener noreferrer"
