@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 const api = Object.assign(vi.fn(), { raw: vi.fn() })
 vi.mock('@/composables/useApi', () => ({ useApi: () => api, _resetApiInstance: vi.fn() }))
 
-import { guichetService, LookupRateLimitedError } from '@/features/guichet/services/guichetService'
+import { gestureRequest, guichetService, LookupRateLimitedError } from '@/features/guichet/services/guichetService'
 
 const problem = (status: number, code: string) => ({ status, data: { code, detail: code } })
 
@@ -264,6 +264,47 @@ describe('guichetService', () => {
       api.mockResolvedValue({ handedOver: 14, alreadyDone: 0 })
       expect(await guichetService().handOverBatch('a1')).toEqual({ handedOver: 14, alreadyDone: 0 })
       expect(api).toHaveBeenCalledWith('/tracking/announcements/a1/handover-to-carrier', { method: 'POST', body: {} })
+    })
+  })
+
+  describe('gestureRequest (requête rejouée en keepalive)', () => {
+    it('colis Yadony : POST /tracking/events, mêmes champs que le geste normal', () => {
+      expect(gestureRequest(APP, 'RECEIVE', { method: 'MANUAL' })).toEqual({
+        path: '/tracking/events', method: 'POST',
+        body: { bidId: 'bid-1', eventType: 'DEPART', scanMethod: 'MANUAL', trackingNumber: 'DON-77B1MN3P', qrToken: undefined },
+      })
+      expect(gestureRequest(APP, 'HAND_OVER', { method: 'QR', qrToken: 't' }).body).toMatchObject({ eventType: 'TRANSIT', qrToken: undefined })
+      expect(gestureRequest(APP, 'MARK_ARRIVED', { method: 'MANUAL' }).body).toMatchObject({ eventType: 'STORE_ARRIVAL', trackingNumber: undefined })
+    })
+
+    it('colis hors Yadony : handover et arrive, sans corps ; réception impossible', () => {
+      expect(gestureRequest(EXT, 'HAND_OVER', { method: 'MANUAL' })).toEqual({ path: '/external-parcels/ext-1/handover', method: 'POST' })
+      expect(gestureRequest(EXT, 'MARK_ARRIVED', { method: 'MANUAL' })).toEqual({ path: '/external-parcels/ext-1/arrive', method: 'POST' })
+      expect(() => gestureRequest(EXT, 'RECEIVE', { method: 'MANUAL' })).toThrow()
+    })
+  })
+
+  describe('storeHours (horaires publics pour un magasinier)', () => {
+    it('GET /users/{companyId}/profile-public, magasin retrouvé par identifiant', async () => {
+      api.mockResolvedValue({ stores: [{ id: 's0', openNow: false }, { id: 's1', openNow: true, nextChangeLabel: 'Ferme à 19:00' }] })
+      expect(await guichetService().storeHours('c1', 's1')).toEqual({ openNow: true, nextChangeLabel: 'Ferme à 19:00' })
+      expect(api).toHaveBeenCalledWith('/users/c1/profile-public')
+    })
+
+    it('magasin absent, drapeau éteint (pas de stores) ou panne : null, sans erreur', async () => {
+      api.mockResolvedValueOnce({ stores: [{ id: 'autre', openNow: true }] })
+      expect(await guichetService().storeHours('c1', 's1')).toBeNull()
+      api.mockResolvedValueOnce({})
+      expect(await guichetService().storeHours('c1', 's1')).toBeNull()
+      api.mockResolvedValueOnce(null)
+      expect(await guichetService().storeHours('c1', 's1')).toBeNull()
+      api.mockRejectedValueOnce({ status: 404 })
+      expect(await guichetService().storeHours('c1', 's1')).toBeNull()
+    })
+
+    it('sans libellé de prochain changement', async () => {
+      api.mockResolvedValue({ stores: [{ id: 's1', openNow: false }] })
+      expect(await guichetService().storeHours('c1', 's1')).toEqual({ openNow: false, nextChangeLabel: null })
     })
   })
 })

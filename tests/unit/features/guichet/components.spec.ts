@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { mount, flushPromises, enableAutoUnmount } from '@vue/test-utils'
+
+// Chaque composant se démonte après son test : le champ unique écoute le document entier.
+enableAutoUnmount(afterEach)
 
 const svc = { deliverWithCode: vi.fn() }
 vi.mock('@/features/guichet/services/guichetService', () => ({ guichetService: () => svc }))
@@ -99,6 +102,145 @@ describe('ScanField', () => {
   })
 })
 
+describe('ScanField : focus et lecteur de codes-barres', () => {
+  function key(target: Element | Document, k: string, init: KeyboardEventInit = {}) {
+    const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...init })
+    target.dispatchEvent(e)
+    return e
+  }
+
+  it('une frappe hors champ (focus sur un bouton) est renvoyée vers le champ', async () => {
+    const w = mount(ScanField, { props: { tab: 'RECEPTION' }, attachTo: document.body })
+    await flushPromises()
+    const outside = document.createElement('button')
+    document.body.appendChild(outside)
+    outside.focus()
+    const e = key(outside, 'D')
+    expect(e.defaultPrevented).toBe(true)
+    key(outside, 'O')
+    await w.vm.$nextTick()
+    expect((w.get('input').element as HTMLInputElement).value).toBe('DO')
+    expect(document.activeElement).toBe(w.get('input').element)
+    w.unmount()
+    outside.remove()
+  })
+
+  it('l’Entrée du lecteur valide la saisie et ne déclenche jamais le bouton qui a le focus', async () => {
+    const w = mount(ScanField, { props: { tab: 'RECEPTION' }, attachTo: document.body })
+    await flushPromises()
+    const button = document.createElement('button')
+    const onClick = vi.fn()
+    button.addEventListener('click', onClick)
+    document.body.appendChild(button)
+    button.focus()
+    for (const c of 'DON-1') key(button, c)
+    // Les caractères sont partis vers le champ ; l'Entrée arrive pourtant sur le bouton (focus perdu entre-temps).
+    button.focus()
+    const enter = key(button, 'Enter')
+    expect(enter.defaultPrevented).toBe(true)
+    expect(w.emitted('submit')).toEqual([['DON-1']])
+    expect((w.get('input').element as HTMLInputElement).value).toBe('')
+    expect(onClick).not.toHaveBeenCalled()
+    w.unmount()
+    button.remove()
+  })
+
+  it('Entrée sans saisie en cours : le clavier d’un humain garde son effet sur le bouton', async () => {
+    const w = mount(ScanField, { props: { tab: 'RECEPTION' }, attachTo: document.body })
+    await flushPromises()
+    const button = document.createElement('button')
+    document.body.appendChild(button)
+    button.focus()
+    expect(key(button, 'Enter').defaultPrevented).toBe(false)
+    expect(key(button, ' ').defaultPrevented).toBe(false)
+    expect(key(button, 'Tab').defaultPrevented).toBe(false)
+    expect(w.emitted('submit')).toBeUndefined()
+    w.unmount()
+    button.remove()
+  })
+
+  it('une frappe dans un autre champ, avec un raccourci ou sous un dialogue ouvert n’est pas détournée', async () => {
+    const w = mount(ScanField, { props: { tab: 'RECEPTION' }, attachTo: document.body })
+    await flushPromises()
+    const other = document.createElement('input')
+    document.body.appendChild(other)
+    other.focus()
+    expect(key(other, 'a').defaultPrevented).toBe(false)
+    const button = document.createElement('button')
+    document.body.appendChild(button)
+    button.focus()
+    expect(key(button, 'c', { ctrlKey: true }).defaultPrevented).toBe(false)
+    const dialog = document.createElement('div')
+    dialog.setAttribute('role', 'dialog')
+    document.body.appendChild(dialog)
+    expect(key(button, 'x').defaultPrevented).toBe(false)
+    expect((w.get('input').element as HTMLInputElement).value).toBe('')
+    w.unmount()
+    other.remove(); button.remove(); dialog.remove()
+  })
+
+  it('le champ reprend le focus quand un dialogue se ferme', async () => {
+    vi.useFakeTimers()
+    const w = mount(ScanField, { props: { tab: 'RECEPTION' }, attachTo: document.body })
+    await vi.advanceTimersByTimeAsync(0)
+    const opener = document.createElement('button')
+    document.body.appendChild(opener)
+    const dialog = document.createElement('div')
+    dialog.setAttribute('role', 'dialog')
+    document.body.appendChild(dialog)
+    await vi.advanceTimersByTimeAsync(5)
+    opener.focus()
+    dialog.remove()
+    await vi.advanceTimersByTimeAsync(5)
+    expect(document.activeElement).toBe(w.get('input').element)
+    w.unmount()
+    opener.remove()
+    vi.useRealTimers()
+  })
+
+  it('le champ reprend le focus au changement d’onglet, sauf si un autre champ est en saisie', async () => {
+    const w = mount(ScanField, { props: { tab: 'RECEPTION' }, attachTo: document.body })
+    await flushPromises()
+    const button = document.createElement('button')
+    document.body.appendChild(button)
+    button.focus()
+    await w.setProps({ tab: 'REMISE' })
+    await flushPromises()
+    expect(document.activeElement).toBe(w.get('input').element)
+    const other = document.createElement('input')
+    document.body.appendChild(other)
+    other.focus()
+    await w.setProps({ tab: 'LIVRAISON' })
+    await flushPromises()
+    expect(document.activeElement).toBe(other)
+    w.unmount()
+    button.remove(); other.remove()
+  })
+
+  it('refocus exposé : rend le focus au champ', async () => {
+    const w = mount(ScanField, { props: { tab: 'RECEPTION' }, attachTo: document.body })
+    await flushPromises()
+    const button = document.createElement('button')
+    document.body.appendChild(button)
+    button.focus()
+    ;(w.vm as unknown as { refocus: () => void }).refocus()
+    expect(document.activeElement).toBe(w.get('input').element)
+    w.unmount()
+    button.remove()
+  })
+
+  it('désabonné au démontage : plus de détournement', async () => {
+    const w = mount(ScanField, { props: { tab: 'RECEPTION' }, attachTo: document.body })
+    await flushPromises()
+    w.unmount()
+    const button = document.createElement('button')
+    document.body.appendChild(button)
+    button.focus()
+    expect(key(button, 'D').defaultPrevented).toBe(false)
+    button.remove()
+  })
+})
+
 describe('ScanResultCard', () => {
   const card = (feedback: Feedback | null, busy = false) => mount(ScanResultCard, { props: { feedback, busy } })
 
@@ -113,16 +255,14 @@ describe('ScanResultCard', () => {
     expect(card({ type: 'done', message: 'Colis livré : DON-1' }).text()).toBe('Colis livré : DON-1')
   })
 
-  it('autre magasin : « part de » en Réception et Remise, « est attendu à » en Livraison, sans nom : message générique', () => {
+  it('autre magasin : texte neutre, avec ou sans nom, quel que soit l’onglet', () => {
     const base = { type: 'other-store' as const, kind: 'APP' as const }
-    expect(card({ ...base, otherStoreName: 'La Guillotière, Lyon', tab: 'RECEPTION' }).text()).toBe('Ce colis part de La Guillotière, Lyon')
-    expect(card({ ...base, otherStoreName: 'La Guillotière, Lyon', tab: 'REMISE' }).text()).toBe('Ce colis part de La Guillotière, Lyon')
-    expect(card({ ...base, otherStoreName: 'Dakar Plateau', tab: 'LIVRAISON' }).text()).toBe('Ce colis est attendu à Dakar Plateau')
-    expect(card({ ...base, otherStoreName: null, tab: 'RECEPTION' }).text()).toBe('Ce colis concerne un autre magasin')
+    expect(card({ ...base, otherStoreName: 'La Guillotière, Lyon' }).text()).toBe('Ce colis est à traiter au magasin La Guillotière, Lyon.')
+    expect(card({ ...base, otherStoreName: null }).text()).toBe('Ce colis est à traiter dans un autre magasin.')
   })
 
   it('autre magasin : aucun bouton de geste', () => {
-    const w = card({ type: 'other-store', kind: 'APP', otherStoreName: 'X', tab: 'RECEPTION' })
+    const w = card({ type: 'other-store', kind: 'APP', otherStoreName: 'X' })
     expect(w.findAll('button')).toHaveLength(0)
   })
 
@@ -263,6 +403,97 @@ describe('DeliveryCodeForm', () => {
     expect(svc.deliverWithCode).toHaveBeenCalledTimes(1)
     resolve()
     await flushPromises()
+  })
+})
+
+describe('DeliveryCodeForm : essais du code de retrait', () => {
+  beforeEach(() => { svc.deliverWithCode.mockReset() })
+
+  async function submit(w: ReturnType<typeof mount>, code: string) {
+    await w.get('[data-test="code-input"]').setValue(code)
+    await w.get('[data-test="code-form"]').trigger('submit')
+    await flushPromises()
+  }
+  const wrong = (remaining?: number) => ({
+    status: 422, data: { code: 'code-incorrect', detail: 'Code incorrect', ...(remaining === undefined ? {} : { remainingAttempts: remaining }) },
+  })
+
+  it('le compteur du back (remainingAttempts) prime sur le décompte local', async () => {
+    svc.deliverWithCode.mockRejectedValueOnce(wrong(1)).mockRejectedValueOnce(wrong(0))
+    const w = mount(DeliveryCodeForm, { props: { bidId: 'a' } })
+    // Un essai déjà consommé ailleurs : le back annonce 1 essai restant dès le premier refus ici.
+    await submit(w, '111111')
+    expect(w.get('[data-test="code-input"]').attributes('disabled')).toBeUndefined()
+    await submit(w, '222222')
+    expect(w.get('[data-test="code-input"]').attributes('disabled')).toBeDefined()
+    expect(svc.deliverWithCode).toHaveBeenCalledTimes(2)
+  })
+
+  it('une panne réseau ou un 5xx ne consomme aucun essai', async () => {
+    svc.deliverWithCode
+      .mockRejectedValueOnce({ status: 500 })
+      .mockRejectedValueOnce(new Error('network'))
+      .mockRejectedValueOnce({ status: 503, data: { code: 'maintenance' } })
+      .mockRejectedValueOnce(wrong())
+      .mockRejectedValueOnce(wrong())
+    const w = mount(DeliveryCodeForm, { props: { bidId: 'a' } })
+    for (const c of ['111111', '222222', '333333', '444444', '555555']) await submit(w, c)
+    // 3 pannes + 2 codes faux : il reste un essai, la saisie est ouverte.
+    expect(w.get('[data-test="code-input"]').attributes('disabled')).toBeUndefined()
+    expect(w.emitted('locked')).toBeUndefined()
+  })
+
+  it('un refus d’un autre ordre (colis pas livrable) ne consomme pas d’essai non plus', async () => {
+    svc.deliverWithCode.mockRejectedValue({ status: 422, data: { code: 'bid-not-accepted', detail: 'Ce colis ne peut pas être confirmé' } })
+    const w = mount(DeliveryCodeForm, { props: { bidId: 'a' } })
+    for (const c of ['111111', '222222', '333333', '444444']) await submit(w, c)
+    expect(w.get('[data-test="code-input"]').attributes('disabled')).toBeUndefined()
+  })
+
+  it('colis A bloqué, puis colis B : le formulaire de B est neuf (carte re-clé par colis)', async () => {
+    svc.deliverWithCode.mockRejectedValueOnce({ status: 422, data: { code: 'code-blocked', detail: 'Code bloqué' } })
+    const feedbackOf = (bidId: string): Feedback => ({
+      type: 'found', tab: 'LIVRAISON', ctx: { method: 'MANUAL' }, result: found({ bidId, trackingNumber: `DON-${bidId}` }),
+    })
+    const w = mount(ScanResultCard, { props: { feedback: feedbackOf('a') } })
+    await submit(w, '111111')
+    expect(w.get('[data-test="code-input"]').attributes('disabled')).toBeDefined()
+    await w.setProps({ feedback: feedbackOf('b') })
+    expect(w.get('[data-test="code-input"]').attributes('disabled')).toBeUndefined()
+    expect(w.get('[data-test="code-message"]').text()).toBe('')
+    svc.deliverWithCode.mockResolvedValueOnce(undefined)
+    await submit(w, '654321')
+    expect(svc.deliverWithCode).toHaveBeenLastCalledWith('b', '654321', { method: 'MANUAL' })
+  })
+
+  it('deux erreurs sur A, puis B : B repart à zéro essai consommé', async () => {
+    svc.deliverWithCode.mockRejectedValueOnce(wrong()).mockRejectedValueOnce(wrong())
+    const feedbackOf = (bidId: string): Feedback => ({
+      type: 'found', tab: 'LIVRAISON', ctx: { method: 'MANUAL' }, result: found({ bidId }),
+    })
+    const w = mount(ScanResultCard, { props: { feedback: feedbackOf('a') } })
+    await submit(w, '111111')
+    await submit(w, '222222')
+    await w.setProps({ feedback: feedbackOf('b') })
+    svc.deliverWithCode.mockRejectedValueOnce(wrong()).mockRejectedValueOnce(wrong())
+    await submit(w, '333333')
+    await submit(w, '444444')
+    // B n'a que 2 refus à son actif : encore ouvert (avec l'état de A, il serait fermé au premier refus de B).
+    expect(w.get('[data-test="code-input"]').attributes('disabled')).toBeUndefined()
+  })
+
+  it('identifiants uniques : deux formulaires de la même page ne partagent ni id de champ ni id de message', () => {
+    const Two = {
+      components: { DeliveryCodeForm },
+      template: '<div><DeliveryCodeForm bid-id="a" /><DeliveryCodeForm bid-id="b" /></div>',
+    }
+    const w = mount(Two)
+    const inputs = w.findAll('[data-test="code-input"]')
+    const messages = w.findAll('[data-test="code-message"]')
+    expect(inputs[0]!.attributes('id')).not.toBe(inputs[1]!.attributes('id'))
+    expect(messages[0]!.attributes('id')).not.toBe(messages[1]!.attributes('id'))
+    expect(w.findAll('label')[0]!.attributes('for')).toBe(inputs[0]!.attributes('id'))
+    expect(inputs[0]!.attributes('aria-describedby')).toBe(messages[0]!.attributes('id'))
   })
 })
 

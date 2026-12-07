@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, useId } from 'vue'
 import { Loader2 } from 'lucide-vue-next'
 import { guichetService } from '@/features/guichet/services/guichetService'
 import { extractProblem, TECHNICAL_ERROR_PATTERN } from '@/lib/apiError'
+import { problemExtension } from '@/features/external-parcels/services/externalParcelsService'
 import type { ScanContext } from '@/features/guichet/types'
 
 const props = defineProps<{ bidId: string; ctx?: ScanContext }>()
@@ -14,6 +15,9 @@ const MAX_ATTEMPTS = 3
 const LOCKING_CODES = new Set(['code-blocked', 'too-many-attempts', 'code-expired', 'code-not-generated'])
 
 const svc = guichetService()
+const uid = useId()
+const inputId = `delivery-code-${uid}`
+const messageId = `delivery-code-msg-${uid}`
 const code = ref('')
 const submitting = ref(false)
 const failures = ref(0)
@@ -42,9 +46,16 @@ async function submit() {
     emit('delivered')
   } catch (e) {
     const { code: problem } = extractProblem(e)
-    failures.value += 1
     message.value = messageOf(e)
     code.value = ''
+    // Seul un code faux consomme un essai : une panne réseau ou un 5xx n'en consomme aucun. Le back dit combien
+    // il en reste (`remainingAttempts`) ; sans cette valeur, on compte les refus.
+    if (problem === 'code-incorrect') {
+      const remaining = Number(problemExtension(e, 'remainingAttempts'))
+      failures.value = Number.isFinite(remaining) && problemExtension(e, 'remainingAttempts') != null
+        ? MAX_ATTEMPTS - remaining
+        : failures.value + 1
+    }
     if ((problem && LOCKING_CODES.has(problem)) || failures.value >= MAX_ATTEMPTS) {
       locked.value = true
       emit('locked')
@@ -57,10 +68,10 @@ async function submit() {
 
 <template>
   <form class="space-y-2" data-test="code-form" novalidate @submit.prevent="submit">
-    <label class="block text-sm font-medium text-text" for="delivery-code">Code de retrait du destinataire</label>
+    <label class="block text-sm font-medium text-text" :for="inputId">Code de retrait du destinataire</label>
     <div class="flex gap-2">
       <input
-        id="delivery-code"
+        :id="inputId"
         v-model="code"
         type="text"
         inputmode="numeric"
@@ -69,7 +80,7 @@ async function submit() {
         data-test="code-input"
         :disabled="disabled"
         :aria-invalid="message ? 'true' : undefined"
-        aria-describedby="delivery-code-msg"
+        :aria-describedby="messageId"
         class="h-10 w-40 rounded-input border border-border-strong bg-surface px-3 font-mono text-base tracking-widest text-text focus-visible:outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/25 disabled:opacity-50"
       >
       <button
@@ -83,7 +94,7 @@ async function submit() {
       </button>
     </div>
     <p
-      id="delivery-code-msg"
+      :id="messageId"
       :class="['text-sm', locked ? 'font-medium text-danger' : 'text-danger']"
       role="alert"
       data-test="code-message"

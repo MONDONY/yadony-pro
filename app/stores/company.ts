@@ -47,6 +47,26 @@ export const useCompanyStore = defineStore('company', {
       inflight = run
       return run
     },
+    /**
+     * Relit les magasins après une création, une modification ou un archivage : le menu et le guichet les lisent ici.
+     * Échec réseau ou 5xx : on garde l'état connu, une relecture ultérieure corrigera.
+     */
+    async reload(): Promise<void> {
+      const mine = generation
+      try {
+        const stores = await storesService().listStores()
+        if (mine === generation) {
+          this.status = 'company'
+          this.stores = Array.isArray(stores) ? stores : []
+        }
+      } catch (e) {
+        const status = httpStatusOf(e)
+        if (mine === generation && (status === 403 || status === 404)) {
+          this.status = 'not-company'
+          this.stores = []
+        }
+      }
+    },
     reset(): void {
       generation += 1
       this.status = 'unknown'

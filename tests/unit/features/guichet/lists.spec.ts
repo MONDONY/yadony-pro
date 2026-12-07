@@ -252,30 +252,47 @@ describe('DeliveryCodeDialog', () => {
 
 describe('NotifyButton', () => {
   let open: ReturnType<typeof vi.fn>
+  let tab: { location: { href: string }; close: ReturnType<typeof vi.fn>; opener: unknown }
   beforeEach(() => {
-    open = vi.fn()
+    tab = { location: { href: '' }, close: vi.fn(), opener: 'x' }
+    open = vi.fn().mockReturnValue(tab)
     vi.stubGlobal('open', open)
   })
 
-  it('colis Yadony : lien WhatsApp du back ouvert dans un nouvel onglet', async () => {
-    svc.notifyLink.mockResolvedValue('https://wa.me/221771234567?text=x')
+  it('colis Yadony : l’onglet s’ouvre au clic, avant l’appel, puis reçoit le lien WhatsApp du back', async () => {
+    let release!: (v: string) => void
+    svc.notifyLink.mockReturnValue(new Promise<string>((r) => { release = r }))
     const w = mount(NotifyButton, { props: { storeId: 's1', parcel: row({ canNotifyRecipient: true }) } })
     await w.get('[data-test="notify-btn"]').trigger('click')
+    // Onglet déjà ouvert, lien pas encore connu : Safari et Firefox ne le bloquent pas.
+    expect(open).toHaveBeenCalledWith('', '_blank')
+    expect(tab.opener).toBeNull()
+    expect(tab.location.href).toBe('')
+    release('https://wa.me/221771234567?text=x')
     await flushPromises()
     expect(svc.notifyLink).toHaveBeenCalledWith('s1', 'b1')
-    expect(open).toHaveBeenCalledWith('https://wa.me/221771234567?text=x', '_blank', 'noopener,noreferrer')
+    expect(tab.location.href).toBe('https://wa.me/221771234567?text=x')
   })
 
-  it('colis Yadony : erreur du lien, message', async () => {
+  it('colis Yadony : erreur du lien, onglet refermé, message', async () => {
     svc.notifyLink.mockRejectedValue({ status: 422, data: { code: 'recipient-not-notifiable' } })
     const w = mount(NotifyButton, { props: { storeId: 's1', parcel: row() } })
     await w.get('[data-test="notify-btn"]').trigger('click')
     await flushPromises()
     expect(w.get('[data-test="notify-error"]').text()).toBe('Impossible de préparer le message. Réessayez.')
-    expect(open).not.toHaveBeenCalled()
+    expect(tab.close).toHaveBeenCalled()
   })
 
-  it('colis hors Yadony : dialogue de partage (WhatsApp, copie du lien), `share` demandé', async () => {
+  it('onglet bloqué (open rend null) : le lien s’ouvre quand même', async () => {
+    open.mockReturnValue(null)
+    svc.notifyLink.mockResolvedValue('https://wa.me/1')
+    const w = mount(NotifyButton, { props: { storeId: 's1', parcel: row() } })
+    await w.get('[data-test="notify-btn"]').trigger('click')
+    await flushPromises()
+    expect(open).toHaveBeenLastCalledWith('https://wa.me/1', '_blank', 'noopener,noreferrer')
+  })
+
+  it('colis hors Yadony : dialogue de partage (WhatsApp, copie du lien), `share` demandé, aucun onglet vide', async () => {
     shareSvc.share.mockResolvedValue({
       trackingUrl: 'https://yadony.com/c/abc', appUrl: '', senderMessage: 'Bonjour exp',
       recipientArrivalMessage: 'Bonjour, votre colis est arrivé.', senderPhone: null, recipientPhone: '+221771234567',
@@ -284,6 +301,7 @@ describe('NotifyButton', () => {
     await w.get('[data-test="notify-btn"]').trigger('click')
     await flushPromises()
     expect(svc.notifyLink).not.toHaveBeenCalled()
+    expect(open).not.toHaveBeenCalled()
     expect(shareSvc.share).toHaveBeenCalledWith('e1')
     expect(document.body.querySelector('[data-test="share-whatsapp"]')).not.toBeNull()
     expect(document.body.querySelector('[data-test="share-message"]')!.textContent).toContain('votre colis est arrivé')
@@ -300,6 +318,7 @@ describe('NotifyButton', () => {
     await w.get('[data-test="notify-btn"]').trigger('click')
     await w.get('[data-test="notify-btn"]').trigger('click')
     expect(svc.notifyLink).toHaveBeenCalledTimes(1)
+    expect(open).toHaveBeenCalledTimes(1)
     resolve('https://wa.me/1')
     await flushPromises()
   })

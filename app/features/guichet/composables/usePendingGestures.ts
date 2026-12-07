@@ -1,4 +1,5 @@
 import { computed, getCurrentInstance, onBeforeUnmount, ref } from 'vue'
+import type { GestureRequest } from '@/features/guichet/types'
 
 /** Délai d'« Annuler » d'un geste déclenché par une lecture. */
 export const UNDO_DELAY_MS = 8000
@@ -29,11 +30,34 @@ interface Options<T> {
   onFailed?: (gesture: PendingGesture, error: unknown) => void
   /** Texte d'une erreur d'envoi. */
   errorMessage?: (error: unknown) => string
+  /** Envoi `keepalive` d'un geste en attente quand la page se ferme (`pagehide`). */
+  sendKeepalive?: (request: GestureRequest) => void
+}
+
+interface Registered {
+  flush: () => Promise<number>
+  count: () => number
+}
+// Files vivantes de la page : la déconnexion les vide avant de fermer la session.
+const live = new Set<Registered>()
+
+/** Nombre de gestes en attente d'envoi, toutes files confondues. */
+export function pendingGestureCount(): number {
+  let n = 0
+  for (const r of live) n += r.count()
+  return n
+}
+
+/** Envoie tout de suite les gestes en attente ; rend le nombre de gestes en échec. */
+export async function flushPendingGestures(): Promise<number> {
+  const results = await Promise.all([...live].map(r => r.flush()))
+  return results.reduce((a, b) => a + b, 0)
 }
 
 interface Entry<T> {
   gesture: PendingGesture
   run: () => Promise<T>
+  request?: GestureRequest
   timer: ReturnType<typeof setTimeout>
 }
 
@@ -69,12 +93,14 @@ export function usePendingGestures<T = void>(options: Options<T> = {}) {
     return entry
   }
 
-  async function send(id: number): Promise<void> {
+  /** Rend vrai si le geste est parti. */
+  async function send(id: number): Promise<boolean> {
     const entry = remove(id)
-    if (!entry) return
+    if (!entry) return true
     try {
       const outcome = await entry.run()
       options.onSent?.(entry.gesture, outcome)
+      return true
     } catch (e) {
       const g = entry.gesture
       failed.value = [...failed.value, {
@@ -84,18 +110,19 @@ export function usePendingGestures<T = void>(options: Options<T> = {}) {
         message: options.errorMessage?.(e) ?? 'Le geste n’a pas pu être enregistré.',
       }]
       options.onFailed?.(g, e)
+      return false
     }
   }
 
   /** Programme un geste ; `null` quand ce colis en a déjà un en attente. */
-  function schedule(input: { key: string; label: string; detail: string; run: () => Promise<T> }): number | null {
+  function schedule(input: { key: string; label: string; detail: string; run: () => Promise<T>; request?: GestureRequest }): number | null {
     if (pending.value.some(g => g.key === input.key)) return null
     const id = ++nextId
     const gesture: PendingGesture = {
       id, key: input.key, label: input.label, detail: input.detail, deadline: Date.now() + delay,
     }
     now.value = Date.now()
-    entries.set(id, { gesture, run: input.run, timer: setTimeout(() => { void send(id) }, delay) })
+    entries.set(id, { gesture, run: input.run, request: input.request, timer: setTimeout(() => { void send(id) }, delay) })
     pending.value = [...pending.value, gesture]
     syncTicker()
     return id
@@ -107,8 +134,24 @@ export function usePendingGestures<T = void>(options: Options<T> = {}) {
   }
 
   /** Envoie tout de suite les gestes en attente (page quittée). */
-  async function flush(): Promise<void> {
-    await Promise.all([...entries.keys()].map(send))
+  async function flush(): Promise<number> {
+    const results = await Promise.all([...entries.keys()].map(send))
+    return results.filter(ok => !ok).length
+  }
+
+  /** Fermeture de l'onglet : un `await` n'aurait pas le temps de finir, les gestes partent en `keepalive`. */
+  function onPageHide() {
+    for (const id of [...entries.keys()]) {
+      const entry = remove(id)
+      if (entry?.request) options.sendKeepalive?.(entry.request)
+    }
+  }
+
+  /** Confirmation du navigateur tant qu'un geste attend : fermer l'onglet l'enverrait de force. */
+  function onBeforeUnload(e: BeforeUnloadEvent) {
+    if (pending.value.length === 0) return
+    e.preventDefault()
+    e.returnValue = ''
   }
 
   function dismissFailure(id: number) {
@@ -120,7 +163,19 @@ export function usePendingGestures<T = void>(options: Options<T> = {}) {
     return Math.max(0, Math.ceil((g.deadline - now.value) / 1000))
   }
 
-  if (getCurrentInstance()) onBeforeUnmount(() => { void flush() })
+  const registered: Registered = { flush, count: () => pending.value.length }
+  // Rendu serveur : pas de fenêtre, rien à écouter ni à enregistrer.
+  if (getCurrentInstance() && typeof window !== 'undefined') {
+    live.add(registered)
+    window.addEventListener('beforeunload', onBeforeUnload)
+    window.addEventListener('pagehide', onPageHide)
+    onBeforeUnmount(() => {
+      window.removeEventListener('beforeunload', onBeforeUnload)
+      window.removeEventListener('pagehide', onPageHide)
+      live.delete(registered)
+      void flush()
+    })
+  }
 
   return {
     pending: computed(() => pending.value),

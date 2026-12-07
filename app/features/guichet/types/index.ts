@@ -22,6 +22,8 @@ export interface GuichetStore {
   storeId: string
   storeName: string
   companyName: string | null
+  /** Société du magasin (lecture des horaires publics d'un magasinier) ; absent pour le patron. */
+  companyId?: string | null
   role: 'STOREKEEPER' | 'OWNER'
 }
 
@@ -117,4 +119,11 @@ export interface GestureOutcome {
   at: string | null
   /** Prénom de l'auteur de l'étape déjà enregistrée (rejeu d'une arrivée au magasin). */
   actorName: string | null
+}
+
+/** Requête HTTP d'un geste, rejouable en `fetch` avec `keepalive` quand la page se ferme. */
+export interface GestureRequest {
+  path: string
+  method: 'POST'
+  body?: Record<string, unknown>
 }

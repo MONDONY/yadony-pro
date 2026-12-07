@@ -1,6 +1,7 @@
-import { computed, ref, shallowRef } from 'vue'
-import { guichetService, LookupRateLimitedError } from '@/features/guichet/services/guichetService'
-import { societeErrorMessage } from '@/features/societe/lib/errors'
+import { computed, getCurrentInstance, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { gestureRequest, guichetService, LookupRateLimitedError } from '@/features/guichet/services/guichetService'
+import { httpStatusOf, problemCode, societeErrorMessage } from '@/features/societe/lib/errors'
+import { sendKeepalive } from '@/features/guichet/lib/keepalive'
 import { ACTION_LABEL, DONE_LABEL, TAB_LABEL, actionForTab, actionOfRow, isAutomatic, tabOfAction } from '@/features/guichet/lib/actions'
 import { cleanScan, scanContext } from '@/features/guichet/lib/scan'
 import { formatTime } from '@/features/guichet/lib/format'
@@ -23,7 +24,7 @@ export type Feedback =
   | { type: 'not-found' }
   | { type: 'rate-limited' }
   | { type: 'error'; message: string }
-  | { type: 'other-store'; kind: ParcelKind; otherStoreName: string | null; tab: GuichetTab }
+  | { type: 'other-store'; kind: ParcelKind; otherStoreName: string | null }
   | { type: 'found'; result: FoundLookup; ctx: ScanContext; tab: GuichetTab }
   | { type: 'search'; q: string; rows: GuichetParcel[] }
   | { type: 'done'; message: string }
@@ -70,10 +71,10 @@ export function useGuichet(storeId: string) {
     notices.value = [{ id: ++noticeId, message }, ...notices.value].slice(0, 5)
   }
 
-  // Colis par onglet : même table que le back. Un statut inattendu reste visible dans Réception.
+  // Colis par onglet : même table que le back. Seules les lignes qui ont un geste comptent.
   const receptionRows = computed(() => toReceive.value.filter((r) => {
     const a = actionOfRow(r)
-    return a !== 'HAND_OVER'
+    return a === 'RECEIVE' || a === 'MARK_ARRIVED'
   }))
   const remiseRows = computed(() => toReceive.value.filter(r => actionOfRow(r) === 'HAND_OVER'))
   const livraisonRows = computed(() => toDeliver.value)
@@ -93,6 +94,20 @@ export function useGuichet(storeId: string) {
     return rows
   }
 
+  async function loadList(which: 'TO_RECEIVE' | 'TO_DELIVER'): Promise<void> {
+    listsLoading.value = true
+    listsError.value = null
+    try {
+      const rows = await loadAll(which)
+      if (which === 'TO_RECEIVE') toReceive.value = rows
+      else toDeliver.value = rows
+    } catch (e) {
+      listsError.value = societeErrorMessage(e, 'Impossible de charger les colis. Veuillez réessayer.')
+    } finally {
+      listsLoading.value = false
+    }
+  }
+
   async function loadLists(): Promise<void> {
     listsLoading.value = true
     listsError.value = null
@@ -107,6 +122,11 @@ export function useGuichet(storeId: string) {
     }
   }
 
+  /** Liste de l'onglet affiché : Livraison lit TO_DELIVER, Réception et Remise partagent TO_RECEIVE. */
+  function loadVisibleList(): Promise<void> {
+    return loadList(tab.value === 'LIVRAISON' ? 'TO_DELIVER' : 'TO_RECEIVE')
+  }
+
   async function loadJournal(): Promise<void> {
     try {
       journal.value = await svc.journal(storeId)
@@ -116,8 +136,39 @@ export function useGuichet(storeId: string) {
     }
   }
 
+  /** Relecture complète (ouverture de la page, « Réessayer », colis créé). */
   async function refresh(): Promise<void> {
     await Promise.all([loadLists(), loadJournal()])
+  }
+
+  // Après un geste, seule la liste de l'onglet affiché et le journal sont relus, au plus une fois toutes les 2,5 s :
+  // une rafale de lectures ne déclenche pas une rafale de requêtes. Les autres onglets se relisent à l'ouverture.
+  const MIN_REFRESH_GAP_MS = 2500
+  let lastRefreshAt = 0
+  let refreshTimer: ReturnType<typeof setTimeout> | null = null
+  let batchTimer: ReturnType<typeof setTimeout> | null = null
+
+  async function runRefresh(): Promise<void> {
+    lastRefreshAt = Date.now()
+    await Promise.all([loadVisibleList(), loadJournal()])
+  }
+
+  function requestRefresh(): Promise<void> {
+    const wait = lastRefreshAt + MIN_REFRESH_GAP_MS - Date.now()
+    if (wait <= 0) return runRefresh()
+    if (!refreshTimer) {
+      refreshTimer = setTimeout(() => { refreshTimer = null; void runRefresh() }, wait)
+    }
+    return Promise.resolve()
+  }
+
+  watch(tab, () => { void loadVisibleList() })
+
+  if (getCurrentInstance()) {
+    onBeforeUnmount(() => {
+      if (refreshTimer) clearTimeout(refreshTimer)
+      if (batchTimer) clearTimeout(batchTimer)
+    })
   }
 
   /** Fait le geste d'un colis reconnu. */
@@ -136,23 +187,26 @@ export function useGuichet(storeId: string) {
 
   const gestures = usePendingGestures<{ outcome: GestureOutcome; action: GuichetAction }>({
     errorMessage: e => societeErrorMessage(e, 'Le geste n’a pas pu être enregistré.'),
+    sendKeepalive,
     onSent: (g, { outcome, action }) => {
       notice(outcome.replayed ? alreadyDoneMessage(action, outcome) : `${DONE_LABEL[action]} : ${g.detail}`)
-      void refresh()
+      void requestRefresh()
     },
-    onFailed: () => { void refresh() },
+    onFailed: () => { void requestRefresh() },
   })
 
-  /** Programme le geste d'un colis reconnu, annulable pendant 8 s. */
-  function scheduleAction(r: FoundLookup, action: GuichetAction, ctx: ScanContext) {
+  /** Programme le geste d'un colis reconnu, annulable pendant 8 s. Faux quand ce colis en a déjà un en attente. */
+  function scheduleAction(r: FoundLookup, action: GuichetAction, ctx: ScanContext): boolean {
     const key = `${r.kind}:${r.bidId ?? r.externalParcelId}`
     const id = gestures.schedule({
       key,
       label: DONE_LABEL[action],
       detail: r.trackingNumber,
       run: async () => ({ outcome: await perform(r, action, ctx), action }),
+      // Fermeture de l'onglet : le geste part tel quel en `keepalive`.
+      request: isAutomatic(action) ? gestureRequest(refOf(r), action as 'RECEIVE' | 'HAND_OVER' | 'MARK_ARRIVED', ctx) : undefined,
     })
-    if (id === null) feedback.value = { type: 'done', message: 'Ce colis est déjà en attente d’envoi.' }
+    return id !== null
   }
 
   /** Geste demandé par un bouton : il part tout de suite, le clic est déjà un choix. */
@@ -164,7 +218,7 @@ export function useGuichet(storeId: string) {
         type: 'done',
         message: outcome.replayed ? alreadyDoneMessage(action, outcome) : `${DONE_LABEL[action]} : ${r.trackingNumber}`,
       }
-      await refresh()
+      void requestRefresh()
     } catch (e) {
       feedback.value = { type: 'error', message: societeErrorMessage(e, 'Le geste n’a pas pu être enregistré.') }
     } finally {
@@ -185,7 +239,7 @@ export function useGuichet(storeId: string) {
     busy.value = true
     try {
       feedback.value = { type: 'done', message: await work() }
-      await refresh()
+      void requestRefresh()
     } catch (e) {
       feedback.value = { type: 'error', message: societeErrorMessage(e, 'Le geste n’a pas pu être enregistré.') }
     } finally {
@@ -209,60 +263,101 @@ export function useGuichet(storeId: string) {
     })
   }
 
-  /** « Remettre les N colis » : lot Yadony du trajet, puis chaque colis hors Yadony du trajet un par un. */
-  function handOverTrip(group: TripGroup): Promise<void> {
-    return act(async () => {
-      const external = group.rows.filter(r => r.kind === 'EXTERNAL')
-      if (group.rows.some(r => r.kind === 'APP') || external.length < group.count) {
-        await svc.handOverBatch(group.announcementId)
+  /** Refus qui veulent dire « déjà fait » : ni une erreur, ni un colis à reprendre. */
+  const ALREADY_DONE_CODES = new Set(['external-parcel-invalid-transition', 'scan-already-recorded'])
+
+  /** Repli d'un back sans le lot : chaque colis un par un, jusqu'au bout ; « x remis, y refusés ». */
+  async function handOverOneByOne(group: TripGroup): Promise<void> {
+    let done = 0
+    let refused = 0
+    for (const r of group.rows) {
+      try {
+        await svc.handOver(refOfRow(r), { method: 'MANUAL' })
+        done++
+      } catch (e) {
+        if (httpStatusOf(e) === 409 && ALREADY_DONE_CODES.has(problemCode(e) ?? '')) done++
+        else refused++
       }
-      for (const r of external) await svc.handOver(refOfRow(r), { method: 'MANUAL' })
-      return `${group.count} colis remis au voyageur`
-    })
+    }
+    feedback.value = refused === 0
+      ? { type: 'done', message: `${done} colis remis au voyageur` }
+      : { type: 'error', message: `${done} remis, ${refused} refusés` }
+  }
+
+  /**
+   * « Remettre les N colis » : un seul appel au lot du trajet, comme l'app. Le back remet aussi les colis hors Yadony
+   * (écouteur asynchrone après le lot, même sans colis Yadony) : les listes sont relues après environ 1 s.
+   * Lot absent (404) : repli colis par colis.
+   */
+  async function handOverTrip(group: TripGroup): Promise<void> {
+    busy.value = true
+    try {
+      try {
+        await svc.handOverBatch(group.announcementId)
+        feedback.value = { type: 'done', message: `${group.count} colis remis au voyageur` }
+      } catch (e) {
+        if (httpStatusOf(e) !== 404) throw e
+        await handOverOneByOne(group)
+      }
+      if (batchTimer) clearTimeout(batchTimer)
+      batchTimer = setTimeout(() => { batchTimer = null; void runRefresh() }, 1000)
+    } catch (e) {
+      feedback.value = { type: 'error', message: societeErrorMessage(e, 'Le geste n’a pas pu être enregistré.') }
+    } finally {
+      busy.value = false
+    }
   }
 
   /** Livraison confirmée avec le code (carte ou dialogue) : message, puis listes et journal relus. */
   async function afterDelivery(trackingNumber: string): Promise<void> {
     feedback.value = { type: 'done', message: `${DONE_LABEL.DELIVER_WITH_CODE} : ${trackingNumber}` }
-    await refresh()
+    await requestRefresh()
   }
 
-  /** Une saisie du champ unique (lecteur, caméra ou clavier) : plusieurs peuvent être en cours à la fois. */
+  let lookupSeq = 0
+
+  /**
+   * Une saisie du champ unique (lecteur, caméra ou clavier) : plusieurs peuvent être en cours à la fois. Chaque
+   * colis reconnu garde son geste, mais seule la dernière lecture écrit dans la carte de résultat : la réponse
+   * d'une lecture plus ancienne, arrivée en retard, ne la remplace pas.
+   */
   async function handleScan(raw: string): Promise<void> {
     const q = cleanScan(raw)
     if (!q) return
     const ctx = scanContext(q)
     const activeTab = tab.value
+    const mine = ++lookupSeq
+    const show = (f: Feedback | null) => { if (mine === lookupSeq) feedback.value = f }
     try {
       const result = await svc.lookup(storeId, q)
       switch (result.match) {
         case 'NOT_FOUND':
-          feedback.value = { type: 'not-found' }
+          show({ type: 'not-found' })
           return
         case 'OTHER_STORE':
-          feedback.value = { type: 'other-store', kind: result.kind, otherStoreName: result.otherStoreName, tab: activeTab }
+          show({ type: 'other-store', kind: result.kind, otherStoreName: result.otherStoreName })
           return
         case 'UNSUPPORTED': {
           // Back sans le lot 3a : on cherche dans la liste de l'onglet.
           const res = await svc.listParcels(storeId, activeTab === 'LIVRAISON' ? 'TO_DELIVER' : 'TO_RECEIVE', { q })
-          feedback.value = { type: 'search', q, rows: res.content }
+          show({ type: 'search', q, rows: res.content })
           return
         }
         case 'FOUND': {
           const action = actionForTab(result, activeTab)
           if (action && isAutomatic(action)) {
-            feedback.value = null
-            scheduleAction(result, action, ctx)
+            show(null)
+            if (!scheduleAction(result, action, ctx)) show({ type: 'done', message: 'Ce colis est déjà en attente d’envoi.' })
           } else {
             // Livraison (code ou « Colis livré »), ou geste d'un autre onglet : la carte décide.
-            feedback.value = { type: 'found', result, ctx, tab: activeTab }
+            show({ type: 'found', result, ctx, tab: activeTab })
           }
         }
       }
     } catch (e) {
-      feedback.value = e instanceof LookupRateLimitedError
+      show(e instanceof LookupRateLimitedError
         ? { type: 'rate-limited' }
-        : { type: 'error', message: societeErrorMessage(e, 'Recherche impossible. Réessayez.') }
+        : { type: 'error', message: societeErrorMessage(e, 'Recherche impossible. Réessayez.') })
     }
   }
 
@@ -277,7 +372,7 @@ export function useGuichet(storeId: string) {
     toReceive, toDeliver, receptionRows, remiseRows, livraisonRows, counts,
     listsLoading, listsError,
     tripGroups, departureTrips, handOverRow, deliverRow, handOverTrip,
-    gestures, handleScan, runNow, afterDelivery, scheduleAction, refresh, loadLists, loadJournal, tabLabelOfFound,
+    gestures, handleScan, runNow, afterDelivery, scheduleAction, refresh, requestRefresh, loadLists, loadJournal, tabLabelOfFound,
     actionLabel: (a: GuichetAction) => ACTION_LABEL[a],
   }
 }

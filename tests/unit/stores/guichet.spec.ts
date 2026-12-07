@@ -42,7 +42,7 @@ describe('useGuichetStore', () => {
     routes({ '/me/memberships': [keeperLink('s1'), { ...keeperLink('s9'), role: 'TRAVELER', storeId: null }] })
     const g = useGuichetStore()
     await g.load()
-    expect(g.stores).toEqual([{ storeId: 's1', storeName: 'Part-Dieu', companyName: 'Dakar Express', role: 'STOREKEEPER' }])
+    expect(g.stores).toEqual([{ storeId: 's1', storeName: 'Part-Dieu', companyName: 'Dakar Express', companyId: 'c1', role: 'STOREKEEPER' }])
     expect(g.hasStorekeeperAccess).toBe(true)
     expect(mockApiFn).not.toHaveBeenCalledWith('/company/stores')
   })
@@ -154,5 +154,26 @@ describe('useGuichetStore', () => {
     fail({ status: 403 })
     await pending
     expect(g.loaded).toBe(false)
+  })
+
+  it('patron : sonde société en échec réseau ou 5xx = pas chargé, le prochain accès réessaie', async () => {
+    useAuthStore().setSession('t', userOf('p1', true))
+    routes({ '/me/memberships': [], '/company/stores': { status: 500 } })
+    const g = useGuichetStore()
+    await g.load()
+    expect(g.loaded).toBe(false)
+    routes({ '/me/memberships': [], '/company/stores': [store('s1', 'Belleville')] })
+    await g.load()
+    expect(g.loaded).toBe(true)
+    expect(g.canOpen('s1')).toBe(true)
+  })
+
+  it('un abonné PRO qui est aussi magasinier d’une autre société voit les deux', async () => {
+    useAuthStore().setSession('t', userOf('p1', true))
+    routes({ '/me/memberships': [keeperLink('s9', 'Plateau')], '/company/stores': { status: 403 } })
+    const g = useGuichetStore()
+    await g.load()
+    expect(g.stores.map(s => [s.storeId, s.role])).toEqual([['s9', 'STOREKEEPER']])
+    expect(g.loaded).toBe(true)
   })
 })

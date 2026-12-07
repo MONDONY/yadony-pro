@@ -5,6 +5,7 @@ import { setActivePinia, createPinia } from 'pinia'
 const svc = {
   lookup: vi.fn(), listParcels: vi.fn(), journal: vi.fn(), notifyLink: vi.fn(),
   receive: vi.fn(), handOver: vi.fn(), markArrived: vi.fn(), deliverWithCode: vi.fn(), deliver: vi.fn(), handOverBatch: vi.fn(),
+  storeHours: vi.fn(),
 }
 vi.mock('@/features/guichet/services/guichetService', async (orig) => ({
   ...(await orig<typeof import('@/features/guichet/services/guichetService')>()),
@@ -14,7 +15,11 @@ vi.mock('@/composables/useApi', () => ({ useApi: () => vi.fn().mockResolvedValue
 vi.mock('@/features/trajets/services/configService', () => ({
   configService: () => ({ fetchContentCategories: vi.fn().mockResolvedValue([]) }),
 }))
-vi.mock('vue-router', () => ({ useRoute: () => ({ params: { storeId: 's1' } }) }))
+const leaveGuards: Array<() => unknown> = []
+vi.mock('vue-router', () => ({
+  useRoute: () => ({ params: { storeId: 's1' } }),
+  onBeforeRouteLeave: (guard: () => unknown) => { leaveGuards.push(guard) },
+}))
 vi.stubGlobal('definePageMeta', () => {})
 
 import Page from '../../../app/pages/guichet/[storeId].vue'
@@ -24,6 +29,7 @@ import { useGuichetStore } from '@/stores/guichet'
 
 const QrScanner = {
   name: 'QrScanner',
+  props: { formats: Array, formal: Boolean },
   emits: ['detected', 'error'],
   template: '<div data-test="qr-scanner-stub" />',
 }
@@ -44,6 +50,8 @@ beforeEach(() => {
   Object.values(svc).forEach(f => f.mockReset())
   svc.listParcels.mockResolvedValue(emptyPage)
   svc.journal.mockResolvedValue([])
+  svc.storeHours.mockResolvedValue(null)
+  leaveGuards.length = 0
   svc.receive.mockResolvedValue({ replayed: false, at: null, actorName: null })
   setActivePinia(createPinia())
   useAuthStore().setSession('t', {
@@ -151,7 +159,7 @@ describe('page /guichet/[storeId]', () => {
     const w = mountPage()
     await flushPromises()
     await scan(w, 'DON-1')
-    expect(w.get('[data-test="result-other-store"]').text()).toBe('Ce colis part de La Guillotière, Lyon')
+    expect(w.get('[data-test="result-other-store"]').text()).toBe('Ce colis est à traiter au magasin La Guillotière, Lyon.')
     expect(w.find('[data-test="undo-banner"]').exists()).toBe(false)
     w.unmount()
   })
@@ -208,13 +216,16 @@ describe('page /guichet/[storeId]', () => {
     w.unmount()
   })
 
-  it('caméra indisponible : message, et le bouton referme le panneau', async () => {
+  it('caméra : formats qr_code et code_128, textes au vouvoiement, erreur affichée une seule fois par le lecteur', async () => {
     const w = mountPage()
     await flushPromises()
     await w.get('[data-test="scan-camera"]').trigger('click')
-    w.findComponent({ name: 'QrScanner' }).vm.$emit('error', 'Lecture QR non supportée par ce navigateur.')
+    const scanner = w.findComponent({ name: 'QrScanner' })
+    expect(scanner.props('formats')).toEqual(['qr_code', 'code_128'])
+    expect(scanner.props('formal')).toBe(true)
+    scanner.vm.$emit('error', 'Lecture QR non supportée par ce navigateur.')
     await flushPromises()
-    expect(w.get('[data-test="camera-error"]').text()).toBe('Lecture QR non supportée par ce navigateur.')
+    expect(w.find('[data-test="camera-error"]').exists()).toBe(false)
     await w.get('[data-test="scan-camera"]').trigger('click')
     expect(w.find('[data-test="camera-panel"]').exists()).toBe(false)
     w.unmount()
@@ -225,6 +236,49 @@ describe('page /guichet/[storeId]', () => {
     await flushPromises()
     await w.get('[data-test="guichet-tab-REMISE"]').trigger('click')
     expect(w.get('[data-test="scan-input"]').attributes('placeholder')).toContain('à remettre')
+    w.unmount()
+  })
+
+  it('magasinier : « Ouvert · … » lu sur le profil public de la société', async () => {
+    svc.storeHours.mockResolvedValue({ openNow: true, nextChangeLabel: 'Ferme à 19:00' })
+    useGuichetStore().$patch({
+      stores: [{ storeId: 's1', storeName: 'Part-Dieu', companyName: 'Dakar Express', companyId: 'c1', role: 'STOREKEEPER' }],
+    })
+    const w = mountPage()
+    await flushPromises()
+    expect(svc.storeHours).toHaveBeenCalledWith('c1', 's1')
+    expect(w.get('[data-test="header-open"]').text()).toBe('Ouvert · Ferme à 19:00')
+    w.unmount()
+  })
+
+  it('magasinier : horaires illisibles, pas de pastille et pas d’erreur', async () => {
+    svc.storeHours.mockResolvedValue(null)
+    useGuichetStore().$patch({
+      stores: [{ storeId: 's1', storeName: 'Part-Dieu', companyName: 'Dakar Express', companyId: 'c1', role: 'STOREKEEPER' }],
+    })
+    const w = mountPage()
+    await flushPromises()
+    expect(w.find('[data-test="header-open"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('patron : aucun appel au profil public (horaires déjà connus)', async () => {
+    useGuichetStore().$patch({ stores: [{ storeId: 's1', storeName: 'B', companyName: null, role: 'OWNER' }] })
+    const w = mountPage()
+    await flushPromises()
+    expect(svc.storeHours).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('navigation interne : la garde de sortie envoie d’abord les gestes en attente', async () => {
+    svc.lookup.mockResolvedValue(found())
+    const w = mountPage()
+    await flushPromises()
+    await scan(w, 'DON-1')
+    expect(svc.receive).not.toHaveBeenCalled()
+    expect(leaveGuards).toHaveLength(1)
+    await leaveGuards[0]!()
+    expect(svc.receive).toHaveBeenCalledTimes(1)
     w.unmount()
   })
 

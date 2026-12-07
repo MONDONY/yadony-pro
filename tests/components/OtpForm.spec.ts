@@ -15,11 +15,12 @@ vi.mock('@/features/auth/composables/useFirebaseAuth', () => ({
 }))
 
 const guichetLoad = vi.fn()
-const guichetState = { hasStorekeeperAccess: false }
+const guichetState = { hasStorekeeperAccess: false, loaded: true }
 vi.mock('@/stores/guichet', () => ({
   useGuichetStore: () => ({
     load: guichetLoad,
     get hasStorekeeperAccess() { return guichetState.hasStorekeeperAccess },
+    get loaded() { return guichetState.loaded },
   }),
 }))
 
@@ -41,6 +42,7 @@ describe('OtpForm', () => {
     confirmEmailOtpMock.mockClear()
     guichetLoad.mockReset()
     guichetState.hasStorekeeperAccess = false
+    guichetState.loaded = true
   })
 
   afterEach(() => {
@@ -110,6 +112,39 @@ describe('OtpForm', () => {
     await wrapper.findComponent({ name: 'OtpInput' }).vm.$emit('complete', '123456')
     await flushPromises()
     expect(navigateToMock).toHaveBeenCalledWith('/guichet')
+  })
+
+  it('adhésions illisibles (5xx, réseau) : jamais /upgrade, un état « Réessayer » puis la suite', async () => {
+    confirmOtpMock.mockResolvedValue({ isProAccount: false })
+    guichetState.loaded = false
+    const wrapper = mount(OtpForm, { props: { phone: '+33612345678' } })
+    await wrapper.findComponent({ name: 'OtpInput' }).vm.$emit('complete', '123456')
+    await flushPromises()
+    expect(navigateToMock).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-test="access-retry"]').text()).toContain('Impossible de vérifier votre accès')
+    // La relecture réussit : le magasinier arrive au guichet.
+    guichetState.loaded = true
+    guichetState.hasStorekeeperAccess = true
+    await wrapper.get('[data-test="access-retry-btn"]').trigger('click')
+    await flushPromises()
+    expect(guichetLoad).toHaveBeenCalledTimes(2)
+    expect(navigateToMock).toHaveBeenCalledWith('/guichet')
+    expect(wrapper.find('[data-test="access-retry"]').exists()).toBe(false)
+  })
+
+  it('« Réessayer » : un seul essai à la fois', async () => {
+    confirmOtpMock.mockResolvedValue({ isProAccount: false })
+    guichetState.loaded = false
+    const wrapper = mount(OtpForm, { props: { phone: '+33612345678' } })
+    await wrapper.findComponent({ name: 'OtpInput' }).vm.$emit('complete', '123456')
+    await flushPromises()
+    let release!: () => void
+    guichetLoad.mockReturnValueOnce(new Promise<void>((r) => { release = r }))
+    await wrapper.get('[data-test="access-retry-btn"]').trigger('click')
+    await wrapper.get('[data-test="access-retry-btn"]').trigger('click')
+    expect(guichetLoad).toHaveBeenCalledTimes(2)
+    release()
+    await flushPromises()
   })
 
   it('un compte PRO va au cockpit sans consulter les adhésions', async () => {

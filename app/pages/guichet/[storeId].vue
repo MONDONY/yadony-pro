@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { onBeforeRouteLeave, useRoute } from 'vue-router'
 import GuichetHeader from '@/features/guichet/components/GuichetHeader.vue'
 import ScanField from '@/features/guichet/components/ScanField.vue'
 import ScanResultCard from '@/features/guichet/components/ScanResultCard.vue'
@@ -13,6 +13,7 @@ import DeliveryList from '@/features/guichet/components/DeliveryList.vue'
 import NewParcelFlow from '@/features/guichet/components/NewParcelFlow.vue'
 import QrScanner from '@/features/trajets/components/QrScanner.vue'
 import { useGuichet } from '@/features/guichet/composables/useGuichet'
+import { guichetService } from '@/features/guichet/services/guichetService'
 import { useAuthStore } from '@/stores/auth'
 import { useCompanyStore } from '@/stores/company'
 import { useGuichetStore } from '@/stores/guichet'
@@ -35,12 +36,29 @@ const details = computed(() => company.stores.find(s => s.id === storeId))
 
 const newParcel = ref(false)
 const camera = ref(false)
-const cameraError = ref<string | null>(null)
+const field = ref<InstanceType<typeof ScanField> | null>(null)
+const CAMERA_FORMATS = ['qr_code', 'code_128']
+
+// Horaires d'un magasinier : lus sur le profil public de la société (le patron les a déjà par ses magasins).
+const hours = ref<{ openNow: boolean; nextChangeLabel: string | null } | null>(null)
 
 function toggleCamera() {
-  cameraError.value = null
   camera.value = !camera.value
 }
+
+// Un geste fait, un geste qui part ou une carte de résultat : le champ reprend la main (sauf si une saisie est en cours).
+watch(
+  () => [g.feedback.value, g.gestures.pending.value.length, g.notices.value.length],
+  async () => {
+    await nextTick()
+    field.value?.refocus()
+  },
+)
+
+// Quitter la page (navigation interne) : les gestes en attente partent avant de partir.
+onBeforeRouteLeave(async () => {
+  await g.gestures.flush()
+})
 
 function onDetected(value: string) {
   camera.value = false
@@ -64,7 +82,11 @@ async function onCreated(parcel: { trackingNumber: string }) {
   await g.refresh()
 }
 
-onMounted(() => g.refresh())
+onMounted(async () => {
+  void g.refresh()
+  const a = access.value
+  if (a?.role === 'STOREKEEPER' && a.companyId) hours.value = await guichetService().storeHours(a.companyId, storeId)
+})
 </script>
 
 <template>
@@ -74,16 +96,15 @@ onMounted(() => g.refresh())
       :user-name="auth.user?.displayName ?? ''"
       :company-name="access?.companyName"
       :role="access?.role ?? 'STOREKEEPER'"
-      :open-now="details?.openNow ?? null"
-      :next-change-label="details?.nextChangeLabel ?? null"
+      :open-now="details?.openNow ?? hours?.openNow ?? null"
+      :next-change-label="details?.nextChangeLabel ?? hours?.nextChangeLabel ?? null"
       @new-parcel="newParcel = true"
     />
 
-    <ScanField :tab="g.tab.value" :camera-open="camera" @submit="g.handleScan" @camera="toggleCamera" />
+    <ScanField ref="field" :tab="g.tab.value" :camera-open="camera" @submit="g.handleScan" @camera="toggleCamera" />
 
-    <div v-if="camera" class="space-y-2" data-test="camera-panel">
-      <QrScanner @detected="onDetected" @error="(m: string) => { cameraError = m }" />
-      <p v-if="cameraError" class="text-center text-sm text-danger" data-test="camera-error">{{ cameraError }}</p>
+    <div v-if="camera" data-test="camera-panel">
+      <QrScanner :formats="CAMERA_FORMATS" formal @detected="onDetected" />
     </div>
 
     <UndoBanner

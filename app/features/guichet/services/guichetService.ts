@@ -7,6 +7,7 @@ import type {
   BatchResult,
   FoundLookup,
   GestureOutcome,
+  GestureRequest,
   GuichetAction,
   GuichetParcel,
   JournalEntry,
@@ -102,26 +103,44 @@ function externalId(ref: ParcelRef): string {
   return ref.externalParcelId
 }
 
+type EventAction = 'RECEIVE' | 'HAND_OVER' | 'MARK_ARRIVED'
+const EVENT_TYPE = { RECEIVE: 'DEPART', HAND_OVER: 'TRANSIT', MARK_ARRIVED: 'STORE_ARRIVAL' } as const
+const EXTERNAL_PATH = { HAND_OVER: 'handover', MARK_ARRIVED: 'arrive' } as const
+
+/**
+ * Requête HTTP d'un geste automatique. Colis Yadony : `POST /tracking/events` ; le numéro n'est envoyé qu'à la
+ * remise saisie à la main (DEPART), le jeton du QR qu'à un DEPART lu au QR. Colis hors Yadony : `POST
+ * /external-parcels/{id}/handover|arrive`, sans corps.
+ */
+export function gestureRequest(ref: ParcelRef, action: EventAction, ctx: ScanContext): GestureRequest {
+  if (ref.kind === 'EXTERNAL') {
+    if (action === 'RECEIVE') throw new Error('Réception impossible pour un colis hors Yadony')
+    return { path: `/external-parcels/${externalId(ref)}/${EXTERNAL_PATH[action]}`, method: 'POST' }
+  }
+  const depart = action === 'RECEIVE'
+  return {
+    path: '/tracking/events',
+    method: 'POST',
+    body: {
+      bidId: appId(ref),
+      eventType: EVENT_TYPE[action],
+      scanMethod: ctx.method,
+      trackingNumber: depart && ctx.method === 'MANUAL' ? ref.trackingNumber : undefined,
+      qrToken: depart && ctx.method === 'QR' ? ctx.qrToken : undefined,
+    },
+  }
+}
+
 export function guichetService() {
   const api = useApi()
   const external = externalParcelsService()
 
   /** Une étape d'un colis Yadony : `POST /tracking/events`. Le numéro n'est envoyé qu'à la remise saisie à la main. */
-  async function postEvent(
-    ref: ParcelRef,
-    eventType: 'DEPART' | 'TRANSIT' | 'STORE_ARRIVAL',
-    ctx: ScanContext,
-  ): Promise<GestureOutcome> {
-    const depart = eventType === 'DEPART'
-    const res = await api.raw<{ scannedAt?: string | null; actorName?: string | null }>('/tracking/events', {
-      method: 'POST',
-      body: {
-        bidId: appId(ref),
-        eventType,
-        scanMethod: ctx.method,
-        trackingNumber: depart && ctx.method === 'MANUAL' ? ref.trackingNumber : undefined,
-        qrToken: depart && ctx.method === 'QR' ? ctx.qrToken : undefined,
-      },
+  async function postEvent(ref: ParcelRef, action: EventAction, ctx: ScanContext): Promise<GestureOutcome> {
+    const req = gestureRequest(ref, action, ctx)
+    const res = await api.raw<{ scannedAt?: string | null; actorName?: string | null }>(req.path, {
+      method: req.method,
+      body: req.body,
     })
     // 201 : étape créée ; 200 : elle existait déjà (rejeu idempotent), avec l'heure et l'auteur d'une arrivée.
     return { replayed: res.status === 200, at: res._data?.scannedAt ?? null, actorName: res._data?.actorName ?? null }
@@ -191,7 +210,7 @@ export function guichetService() {
     },
 
     /** Reçu au magasin de départ : `DEPART`. Réservé aux colis Yadony. */
-    receive: (ref: ParcelRef, ctx: ScanContext): Promise<GestureOutcome> => postEvent(ref, 'DEPART', ctx),
+    receive: (ref: ParcelRef, ctx: ScanContext): Promise<GestureOutcome> => postEvent(ref, 'RECEIVE', ctx),
 
     /** Remis au voyageur : `TRANSIT` (Yadony) ou `POST /external-parcels/{id}/handover`. */
     async handOver(ref: ParcelRef, ctx: ScanContext): Promise<GestureOutcome> {
@@ -199,7 +218,7 @@ export function guichetService() {
         await external.transition(externalId(ref), 'handover')
         return done
       }
-      return postEvent(ref, 'TRANSIT', ctx)
+      return postEvent(ref, 'HAND_OVER', ctx)
     },
 
     /** Arrivé au magasin : `STORE_ARRIVAL` (Yadony) ou `POST /external-parcels/{id}/arrive`. */
@@ -208,7 +227,21 @@ export function guichetService() {
         await external.transition(externalId(ref), 'arrive')
         return done
       }
-      return postEvent(ref, 'STORE_ARRIVAL', ctx)
+      return postEvent(ref, 'MARK_ARRIVED', ctx)
+    },
+
+    /** Horaires publics d'un magasin (profil public de la société) ; null si illisibles. Aucun effet de bord côté back. */
+    async storeHours(companyId: string, storeId: string): Promise<{ openNow: boolean; nextChangeLabel: string | null } | null> {
+      try {
+        const profile = await api<{ stores?: Array<{ id: string; openNow?: boolean; nextChangeLabel?: string | null }> }>(
+          `/users/${companyId}/profile-public`,
+        )
+        const s = profile?.stores?.find(x => x.id === storeId)
+        return s && typeof s.openNow === 'boolean' ? { openNow: s.openNow, nextChangeLabel: s.nextChangeLabel ?? null } : null
+      } catch {
+        // Confort : un profil bloqué, une fonction éteinte ou une panne n'empêchent pas le guichet.
+        return null
+      }
     },
 
     /** Livraison d'un colis Yadony avec le code de retrait (3 essais, puis le back bloque le colis). */

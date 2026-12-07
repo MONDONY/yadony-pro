@@ -1,21 +1,28 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { mount } from '@vue/test-utils'
-import { usePendingGestures, UNDO_DELAY_MS } from '@/features/guichet/composables/usePendingGestures'
+import { usePendingGestures, flushPendingGestures, pendingGestureCount, UNDO_DELAY_MS } from '@/features/guichet/composables/usePendingGestures'
 
 type Api = ReturnType<typeof usePendingGestures<string>>
+
+const mounted: Array<ReturnType<typeof mount>> = []
 
 function setup(opts: Parameters<typeof usePendingGestures<string>>[0] = {}) {
   let api!: Api
   const wrapper = mount(defineComponent({
     setup() { api = usePendingGestures<string>(opts); return () => h('div') },
   }))
+  mounted.push(wrapper)
   return { api, wrapper }
 }
 
 describe('usePendingGestures', () => {
   beforeEach(() => { vi.useFakeTimers() })
-  afterEach(() => { vi.useRealTimers() })
+  afterEach(() => {
+    // Chaque file se démonte (écouteurs de page retirés) pour ne pas polluer le test suivant.
+    mounted.splice(0).forEach(w => w.unmount())
+    vi.useRealTimers()
+  })
 
   it('délai de 8 s', () => {
     expect(UNDO_DELAY_MS).toBe(8000)
@@ -115,5 +122,77 @@ describe('usePendingGestures', () => {
     api.schedule({ key: 'k', label: 'a', detail: 'b', run })
     await api.flush()
     expect(run).toHaveBeenCalledTimes(1)
+  })
+
+  describe('fermeture de la page', () => {
+    const req = { path: '/tracking/events', method: 'POST' as const, body: { bidId: 'b1', eventType: 'DEPART' } }
+
+    function beforeUnload() {
+      const e = new Event('beforeunload', { cancelable: true }) as BeforeUnloadEvent
+      window.dispatchEvent(e)
+      return e
+    }
+
+    it('beforeunload : confirmation du navigateur tant qu’un geste attend, jamais sans geste', async () => {
+      const { api, wrapper } = setup()
+      expect(beforeUnload().defaultPrevented).toBe(false)
+      api.schedule({ key: 'k', label: 'a', detail: 'b', run: vi.fn().mockResolvedValue('ok') })
+      expect(beforeUnload().defaultPrevented).toBe(true)
+      await vi.advanceTimersByTimeAsync(8000)
+      expect(beforeUnload().defaultPrevented).toBe(false)
+      wrapper.unmount()
+      api.schedule({ key: 'k2', label: 'a', detail: 'b', run: vi.fn().mockResolvedValue('ok') })
+      // Écouteur retiré au démontage.
+      expect(beforeUnload().defaultPrevented).toBe(false)
+    })
+
+    it('pagehide : les gestes en attente partent en keepalive, sans rejouer l’envoi normal', async () => {
+      const sendKeepalive = vi.fn()
+      const run = vi.fn().mockResolvedValue('ok')
+      const { api } = setup({ sendKeepalive })
+      api.schedule({ key: 'k', label: 'a', detail: 'b', run, request: req })
+      api.schedule({ key: 'k2', label: 'a', detail: 'b', run, request: { ...req, path: '/external-parcels/e1/handover' } })
+      window.dispatchEvent(new Event('pagehide'))
+      expect(sendKeepalive).toHaveBeenCalledTimes(2)
+      expect(sendKeepalive).toHaveBeenCalledWith(req)
+      expect(api.pending.value).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(20000)
+      expect(run).not.toHaveBeenCalled()
+    })
+
+    it('pagehide : un geste sans requête décrite ou sans envoi keepalive n’est pas envoyé', () => {
+      const run = vi.fn().mockResolvedValue('ok')
+      const { api } = setup()
+      api.schedule({ key: 'k', label: 'a', detail: 'b', run, request: req })
+      window.dispatchEvent(new Event('pagehide'))
+      const sendKeepalive = vi.fn()
+      const other = setup({ sendKeepalive })
+      other.api.schedule({ key: 'k', label: 'a', detail: 'b', run })
+      window.dispatchEvent(new Event('pagehide'))
+      expect(sendKeepalive).not.toHaveBeenCalled()
+    })
+
+    it('flush rend le nombre de gestes en échec', async () => {
+      const { api } = setup()
+      api.schedule({ key: 'k1', label: 'a', detail: 'b', run: vi.fn().mockRejectedValue(new Error('x')) })
+      api.schedule({ key: 'k2', label: 'a', detail: 'b', run: vi.fn().mockResolvedValue('ok') })
+      expect(await api.flush()).toBe(1)
+      expect(await api.flush()).toBe(0)
+    })
+
+    it('déconnexion : flushPendingGestures vide toutes les files vivantes et compte les échecs', async () => {
+      const okRun = vi.fn().mockResolvedValue('ok')
+      const a = setup()
+      const b = setup()
+      a.api.schedule({ key: 'k1', label: 'a', detail: 'b', run: okRun })
+      b.api.schedule({ key: 'k2', label: 'a', detail: 'b', run: vi.fn().mockRejectedValue(new Error('x')) })
+      expect(pendingGestureCount()).toBe(2)
+      expect(await flushPendingGestures()).toBe(1)
+      expect(okRun).toHaveBeenCalledTimes(1)
+      expect(pendingGestureCount()).toBe(0)
+      a.wrapper.unmount()
+      b.wrapper.unmount()
+      expect(await flushPendingGestures()).toBe(0)
+    })
   })
 })

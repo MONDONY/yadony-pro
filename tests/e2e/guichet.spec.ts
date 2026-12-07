@@ -43,13 +43,14 @@ const EXTERNAL_TO_DELIVER = {
 
 interface GuichetCalls {
   events: Array<Record<string, unknown>>
+  eventAuth: string[]
   lookups: string[]
   deliveries: string[]
 }
 
 /** Faux back du guichet : le drapeau est allumé, store-1 est le magasin du magasinier (et de la société). */
 async function mockGuichetApi(page: Page, opts: { memberships: unknown[] }): Promise<GuichetCalls> {
-  const calls: GuichetCalls = { events: [], lookups: [], deliveries: [] }
+  const calls: GuichetCalls = { events: [], eventAuth: [], lookups: [], deliveries: [] }
   let delivered = false
 
   await page.route('**/me/memberships', (route) => json(route, 200, opts.memberships))
@@ -97,6 +98,7 @@ async function mockGuichetApi(page: Page, opts: { memberships: unknown[] }): Pro
 
   await page.route('**/tracking/events', async (route) => {
     calls.events.push(route.request().postDataJSON())
+    calls.eventAuth.push(route.request().headers()['authorization'] ?? '')
     return json(route, 201, { id: 'ev-1', bidId: 'bid-1', eventType: 'DEPART', scannedAt: '2026-12-07T09:15:00' })
   })
 
@@ -168,13 +170,28 @@ test.describe('Guichet du magasin', () => {
     expect(calls.events).toHaveLength(0)
   })
 
-  test('colis d’un autre magasin de la société : « Ce colis part de … », aucun geste', async ({ page }) => {
+  test('fermeture de l’onglet pendant le délai : le geste part en keepalive avec le jeton, sans attendre les 8 s', async ({ page }) => {
+    await fakeLogin(page, KEEPER)
+    const calls = await mockGuichetApi(page, { memberships: KEEPER_MEMBERSHIP })
+    await openGuichet(page)
+    await page.locator('[data-test="scan-input"]').fill('DON-AAA')
+    await page.locator('[data-test="scan-input"]').press('Enter')
+    await expect(page.locator('[data-test="pending-label"]')).toHaveText('Colis reçu')
+    expect(calls.events).toHaveLength(0)
+    await page.evaluate(() => window.dispatchEvent(new Event('pagehide')))
+    await expect.poll(() => calls.events.length, { timeout: 4000 }).toBe(1)
+    expect(calls.events[0]).toMatchObject({ bidId: 'bid-1', eventType: 'DEPART', scanMethod: 'MANUAL', trackingNumber: 'DON-AAA' })
+    expect(calls.eventAuth[0]).toBe('Bearer fake-token')
+    await expect(page.locator('[data-test="undo-banner"]')).toHaveCount(0)
+  })
+
+  test('colis d’un autre magasin de la société : texte neutre « Ce colis est à traiter au magasin … », aucun geste', async ({ page }) => {
     await fakeLogin(page, KEEPER)
     const calls = await mockGuichetApi(page, { memberships: KEEPER_MEMBERSHIP })
     await openGuichet(page)
     await page.locator('[data-test="scan-input"]').fill('DON-OTHER')
     await page.locator('[data-test="scan-input"]').press('Enter')
-    await expect(page.locator('[data-test="result-other-store"]')).toHaveText('Ce colis part de La Guillotière, Lyon')
+    await expect(page.locator('[data-test="result-other-store"]')).toHaveText('Ce colis est à traiter au magasin La Guillotière, Lyon.')
     await expect(page.locator('[data-test="undo-banner"]')).toHaveCount(0)
     expect(calls.events).toHaveLength(0)
 

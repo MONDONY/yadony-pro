@@ -13,13 +13,15 @@ const emit = defineEmits<{ run: [action: GuichetAction]; delivered: [] }>()
 
 const found = computed(() => (props.feedback?.type === 'found' ? props.feedback : null))
 
-/** « Ce colis part de {magasin} » (onglets d'entrée), « est attendu à {magasin} » (Livraison). */
+/** Texte neutre : le back ne dit pas de quel côté du trajet se trouve l'autre magasin. */
 const otherStoreText = computed(() => {
   const f = props.feedback
   if (f?.type !== 'other-store') return ''
-  if (!f.otherStoreName) return 'Ce colis concerne un autre magasin'
-  return f.tab === 'LIVRAISON' ? `Ce colis est attendu à ${f.otherStoreName}` : `Ce colis part de ${f.otherStoreName}`
+  return f.otherStoreName
+    ? `Ce colis est à traiter au magasin ${f.otherStoreName}.`
+    : 'Ce colis est à traiter dans un autre magasin.'
 })
+const foundKey = computed(() => (found.value ? `${found.value.result.kind}:${found.value.result.bidId ?? found.value.result.externalParcelId}` : ''))
 
 /** Boutons des gestes disponibles, hors livraison avec code (la carte porte alors le champ du code). */
 const buttons = computed<GuichetAction[]>(() => found.value?.result.actions.filter(a => a !== 'DELIVER_WITH_CODE') ?? [])
@@ -67,7 +69,7 @@ const elsewhere = computed(() => {
       </ul>
     </div>
 
-    <div v-else-if="found" class="rounded-card border border-border bg-surface px-4 py-4 space-y-3" data-test="result-found">
+    <div v-else-if="found" :key="foundKey" class="rounded-card border border-border bg-surface px-4 py-4 space-y-3" data-test="result-found">
       <div class="flex flex-wrap items-center gap-2">
         <span class="font-mono text-sm font-semibold text-text" data-test="result-number">{{ found.result.trackingNumber }}</span>
         <KindBadge :kind="found.result.kind" />
@@ -103,6 +105,7 @@ const elsewhere = computed(() => {
 
       <DeliveryCodeForm
         v-if="needsCode && found.result.bidId"
+        :key="found.result.bidId"
         :bid-id="found.result.bidId"
         :ctx="found.ctx"
         @delivered="emit('delivered')"

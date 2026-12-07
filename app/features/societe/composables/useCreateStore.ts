@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { refreshStoreAccess } from '@/features/societe/lib/refreshAccess'
 import { storesService } from '@/features/societe/services/storesService'
 import { membersService } from '@/features/societe/services/membersService'
 import { societeErrorMessage, storeFieldFor } from '@/features/societe/lib/errors'
@@ -28,6 +29,7 @@ export function useCreateStore() {
     try {
       const store = await storesService().createStore(input)
       created.value = store
+      void refreshStoreAccess()
       for (const username of usernames) {
         try {
           await membersService().inviteMember({ username, role: 'STOREKEEPER', storeId: store.id })

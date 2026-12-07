@@ -82,7 +82,7 @@ function confirmDeliver() {
     </div>
   </ListState>
 
-  <DeliveryCodeDialog v-if="coding" :parcel="coding" @close="coding = null" @delivered="onDelivered" />
+  <DeliveryCodeDialog v-if="coding" :key="coding.bidId ?? coding.trackingNumber" :parcel="coding" @close="coding = null" @delivered="onDelivered" />
   <ExternalConfirmDialog
     v-if="confirming"
     title="Colis livré"

@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge'
 import { useAuthStore } from '@/stores/auth'
 import { useSidebar } from '@/composables/useSidebar'
 import { useFirebaseAuth } from '@/features/auth/composables/useFirebaseAuth'
+import { flushPendingGestures } from '@/features/guichet/composables/usePendingGestures'
 import NavItem from './NavItem.vue'
 
 // Barre latérale du magasinier : le guichet et son profil, rien d'autre (pas d'abonnement).
@@ -15,7 +16,10 @@ const initials = computed(() =>
   auth.user?.displayName?.split(' ').map(p => p[0]).join('').slice(0, 2).toUpperCase() ?? '?',
 )
 
+// Les gestes en attente partent avant la déconnexion (le jeton serait perdu) ; s'ils échouent, on demande confirmation.
 async function logout() {
+  const failed = await flushPendingGestures()
+  if (failed > 0 && !window.confirm('Des gestes n’ont pas pu être envoyés et seront perdus. Se déconnecter quand même ?')) return
   await useFirebaseAuth().signOut()
 }
 </script>

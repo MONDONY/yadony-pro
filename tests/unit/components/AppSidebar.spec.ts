@@ -11,6 +11,7 @@ vi.mock('@/composables/useApi', () => ({
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useCompanyStore } from '@/stores/company'
+import { useGuichetStore } from '@/stores/guichet'
 
 const stubs = {
   NuxtLink: { props: ['to'], template: '<a :href="to"><slot /></a>' },
@@ -29,6 +30,7 @@ describe('AppSidebar : groupe Société', () => {
     mockApiFn.mockReset()
     setActivePinia(createPinia())
     useCompanyStore().reset()
+    useGuichetStore().reset()
   })
 
   it('affiche Magasins et Équipe quand le back répond à la sonde', async () => {
@@ -79,6 +81,21 @@ describe('AppSidebar : groupe Société', () => {
     const w = mount(AppSidebar, { global: { stubs } })
     await flushPromises()
     expect(w.get('a[href="/guichet/s1"]').text()).toBe('Guichet')
+  })
+
+  it('un abonné PRO qui n’est pas patron mais magasinier : lien Guichet sous son propre titre', async () => {
+    login()
+    mockApiFn.mockImplementation(async (path: string) => {
+      if (path === '/me/memberships') {
+        return [{ linkId: 'l', companyId: 'c', companyName: 'Dakar Express', role: 'STOREKEEPER', storeId: 's9', storeName: 'Plateau' }]
+      }
+      throw { status: 403 }
+    })
+    const w = mount(AppSidebar, { global: { stubs } })
+    await flushPromises()
+    expect(w.find('[data-test="nav-societe-label"]').exists()).toBe(false)
+    expect(w.get('[data-test="nav-guichet-label"]').text()).toBe('Guichet')
+    expect(w.get('a[href="/guichet/s9"]').text()).toBe('Guichet')
   })
 
   it('pas de sonde pour un compte non connecté ou non PRO', async () => {

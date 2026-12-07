@@ -39,16 +39,18 @@ export const useGuichetStore = defineStore('guichet', {
         try {
           const found = new Map<string, GuichetStore>()
           const company = useCompanyStore()
+          let reachable = true
           // Patron : la société est PRO, un magasinier non PRO n'a pas à la sonder.
           if (useAuthStore().isProAccount) {
             await company.probe()
+            // Sonde en échec réseau ou 5xx : ne pas conclure « aucun magasin », le prochain accès réessaie.
+            if (company.status === 'unknown') reachable = false
             for (const s of company.stores) {
               if (s.status === 'ACTIVE') {
                 found.set(s.id, { storeId: s.id, storeName: s.name, companyName: null, role: 'OWNER' })
               }
             }
           }
-          let reachable = true
           try {
             for (const m of await membershipsService().list()) {
               if (m.role === 'STOREKEEPER' && m.storeId && !found.has(m.storeId)) {
@@ -56,6 +58,7 @@ export const useGuichetStore = defineStore('guichet', {
                   storeId: m.storeId,
                   storeName: m.storeName ?? '',
                   companyName: m.companyName,
+                  companyId: m.companyId,
                   role: 'STOREKEEPER',
                 })
               }

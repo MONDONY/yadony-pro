@@ -7,6 +7,8 @@ vi.mock('@/composables/useApi', () => ({
   useApi: () => mockApiFn,
   _resetApiInstance: vi.fn(),
 }))
+const flushPending = vi.fn()
+vi.mock('@/features/guichet/composables/usePendingGestures', () => ({ flushPendingGestures: () => flushPending() }))
 const signOut = vi.fn()
 vi.mock('@/features/auth/composables/useFirebaseAuth', () => ({ useFirebaseAuth: () => ({ signOut }) }))
 
@@ -33,6 +35,8 @@ describe('barre latérale du guichet', () => {
     mockApiFn.mockReset()
     mockApiFn.mockResolvedValue([])
     signOut.mockReset()
+    flushPending.mockReset()
+    flushPending.mockResolvedValue(0)
     setActivePinia(createPinia())
     useCompanyStore().reset()
     useGuichetStore().reset()
@@ -56,6 +60,33 @@ describe('barre latérale du guichet', () => {
     const w = mount(GuichetSidebar, { global: { stubs } })
     await w.get('[data-test="guichet-logout"]').trigger('click')
     expect(signOut).toHaveBeenCalled()
+  })
+
+  it('déconnexion : les gestes en attente partent d’abord, puis la session se ferme', async () => {
+    login(false)
+    const order: string[] = []
+    flushPending.mockImplementation(async () => { order.push('flush'); return 0 })
+    signOut.mockImplementation(async () => { order.push('signOut') })
+    const w = mount(GuichetSidebar, { global: { stubs } })
+    await w.get('[data-test="guichet-logout"]').trigger('click')
+    await flushPromises()
+    expect(order).toEqual(['flush', 'signOut'])
+  })
+
+  it('déconnexion : un geste en échec demande confirmation ; refusée, la session reste ouverte', async () => {
+    login(false)
+    flushPending.mockResolvedValue(1)
+    const confirm = vi.fn().mockReturnValue(false)
+    window.confirm = confirm
+    const w = mount(GuichetSidebar, { global: { stubs } })
+    await w.get('[data-test="guichet-logout"]').trigger('click')
+    await flushPromises()
+    expect(confirm).toHaveBeenCalled()
+    expect(signOut).not.toHaveBeenCalled()
+    confirm.mockReturnValue(true)
+    await w.get('[data-test="guichet-logout"]').trigger('click')
+    await flushPromises()
+    expect(signOut).toHaveBeenCalledTimes(1)
   })
 
   it('le menu mobile s’ouvre et se ferme', async () => {

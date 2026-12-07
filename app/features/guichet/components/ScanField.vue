@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Camera, ScanBarcode } from 'lucide-vue-next'
 import type { GuichetTab } from '@/features/guichet/types'
 
@@ -27,6 +27,22 @@ function submit() {
   focus()
 }
 
+/** Un dialogue est ouvert : la saisie lui appartient. */
+function dialogOpen(): boolean {
+  return document.querySelector('[role="dialog"]') !== null
+}
+
+function isEditable(el: EventTarget | null): boolean {
+  if (!(el instanceof HTMLElement)) return false
+  return el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)
+}
+
+/** Rend le focus au champ, sauf à un autre champ en cours de saisie ou à un dialogue ouvert. */
+function refocus() {
+  if (dialogOpen() || isEditable(document.activeElement)) return
+  focus()
+}
+
 /** Le focus perdu au profit de rien (clic dans le vide) revient au champ ; celui qui va vers un bouton ou un dialogue reste. */
 function onBlur() {
   setTimeout(() => {
@@ -35,12 +51,60 @@ function onBlur() {
   }, 0)
 }
 
+/**
+ * Un lecteur de codes-barres tape comme un clavier, où que soit le focus. Hors champ éditable et hors dialogue, la
+ * frappe est renvoyée vers le champ unique ; l'Entrée du lecteur valide la saisie au lieu de cliquer le bouton
+ * qui a le focus.
+ */
+function onDocumentKeydown(e: KeyboardEvent) {
+  if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return
+  if (isEditable(e.target) || dialogOpen()) return
+  if (e.key === 'Enter') {
+    if (value.value.trim()) {
+      e.preventDefault()
+      submit()
+    }
+    return
+  }
+  // L'espace d'un clavier humain sur un bouton reste un clic ; un code ne commence jamais par une espace.
+  if (e.key.length === 1 && e.key !== ' ') {
+    e.preventDefault()
+    value.value += e.key
+    focus()
+  }
+}
+
+/** Un dialogue qui se ferme rend le focus au champ (il le rendait au bouton qui l'avait ouvert). */
+let observer: MutationObserver | null = null
+let hadDialog = false
+function onBodyChange() {
+  setTimeout(() => {
+    const open = dialogOpen()
+    if (hadDialog && !open) refocus()
+    hadDialog = open
+  }, 0)
+}
+
 onMounted(async () => {
+  document.addEventListener('keydown', onDocumentKeydown)
+  observer = new MutationObserver(onBodyChange)
+  observer.observe(document.body, { childList: true })
   await nextTick()
   focus()
 })
 
-defineExpose({ focus })
+onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onDocumentKeydown)
+  observer?.disconnect()
+})
+
+// Changement d'onglet : le champ reprend le focus.
+watch(() => props.tab, async () => {
+  await nextTick()
+  refocus()
+})
+
+defineExpose({ focus, refocus })
 </script>
 
 <template>

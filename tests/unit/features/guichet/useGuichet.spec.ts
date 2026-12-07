@@ -157,7 +157,7 @@ describe('useGuichet : lecture d’une saisie', () => {
     svc.lookup.mockResolvedValue({ match: 'OTHER_STORE', kind: 'APP', otherStoreName: 'La Guillotière, Lyon' })
     const g = useGuichet('s1')
     await g.handleScan('DON-1')
-    expect(g.feedback.value).toEqual({ type: 'other-store', kind: 'APP', otherStoreName: 'La Guillotière, Lyon', tab: 'RECEPTION' })
+    expect(g.feedback.value).toEqual({ type: 'other-store', kind: 'APP', otherStoreName: 'La Guillotière, Lyon' })
     expect(g.gestures.pending.value).toHaveLength(0)
   })
 
@@ -284,8 +284,9 @@ describe('useGuichet : listes et journal', () => {
     }))
     const g = useGuichet('s1')
     await g.refresh()
-    expect(g.counts.value).toEqual({ RECEPTION: 3, REMISE: 2, LIVRAISON: 1 })
-    expect(g.receptionRows.value.map(r => r.bidId)).toEqual(['1', '4', '5'])
+    // Le colis au statut inattendu n'a aucun geste : il n'est compté nulle part.
+    expect(g.counts.value).toEqual({ RECEPTION: 2, REMISE: 2, LIVRAISON: 1 })
+    expect(g.receptionRows.value.map(r => r.bidId)).toEqual(['1', '4'])
     expect(g.remiseRows.value.map(r => r.bidId)).toEqual(['2', null])
   })
 
@@ -358,43 +359,72 @@ describe('useGuichet : gestes de liste', () => {
     expect(g.feedback.value).toEqual({ type: 'done', message: 'Colis livré : YD-e1' })
   })
 
-  it('lot : un seul appel `handover-to-carrier` pour les colis Yadony', async () => {
+  const trip = (rows: GuichetParcel[], count = rows.length) =>
+    ({ announcementId: 'a1', routeLabel: 'L', departureDate: null, count, rows })
+
+  it('lot : un seul appel `handover-to-carrier`, jamais de remise colis par colis', async () => {
     svc.handOverBatch.mockResolvedValue({ handedOver: 2, alreadyDone: 0 })
     const g = useGuichet('s1')
-    await g.handOverTrip({ announcementId: 'a1', routeLabel: 'L', departureDate: null, count: 2, rows: [app('1'), app('2')] })
+    await g.handOverTrip(trip([app('1'), app('2')]))
     expect(svc.handOverBatch).toHaveBeenCalledTimes(1)
     expect(svc.handOverBatch).toHaveBeenCalledWith('a1')
     expect(svc.handOver).not.toHaveBeenCalled()
     expect(g.feedback.value).toEqual({ type: 'done', message: '2 colis remis au voyageur' })
   })
 
-  it('lot mixte : lot Yadony puis chaque colis hors Yadony un par un', async () => {
+  it('lot mixte ou hors Yadony seulement : le même seul appel (le back remet aussi les colis hors Yadony)', async () => {
+    svc.handOverBatch.mockResolvedValue({ handedOver: 0, alreadyDone: 0 })
+    const g = useGuichet('s1')
+    await g.handOverTrip(trip([app('1'), ext('e1'), ext('e2')]))
+    await g.handOverTrip(trip([ext('e1'), ext('e2')]))
+    expect(svc.handOverBatch).toHaveBeenCalledTimes(2)
+    expect(svc.handOver).not.toHaveBeenCalled()
+  })
+
+  it('les listes sont relues environ 1 s après le lot, le temps de l’écouteur du back', async () => {
     svc.handOverBatch.mockResolvedValue({ handedOver: 1, alreadyDone: 0 })
     const g = useGuichet('s1')
-    await g.handOverTrip({ announcementId: 'a1', routeLabel: 'L', departureDate: null, count: 3, rows: [app('1'), ext('e1'), ext('e2')] })
-    expect(svc.handOverBatch).toHaveBeenCalledTimes(1)
-    expect(svc.handOver).toHaveBeenCalledTimes(2)
+    await g.handOverTrip(trip([app('1')]))
+    svc.listParcels.mockClear()
+    svc.journal.mockClear()
+    await vi.advanceTimersByTimeAsync(900)
+    expect(svc.listParcels).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(200)
+    expect(svc.listParcels).toHaveBeenCalledTimes(1)
+    expect(svc.journal).toHaveBeenCalledTimes(1)
   })
 
-  it('lot de colis hors Yadony seulement : pas d’appel au lot Yadony', async () => {
+  it('lot absent (404) : repli colis par colis, jusqu’au bout, un 409 de transition vaut « déjà fait »', async () => {
+    svc.handOverBatch.mockRejectedValue({ status: 404 })
+    svc.handOver
+      .mockResolvedValueOnce(outcome)
+      .mockRejectedValueOnce({ status: 409, data: { code: 'external-parcel-invalid-transition' } })
+      .mockResolvedValueOnce(outcome)
     const g = useGuichet('s1')
-    await g.handOverTrip({ announcementId: 'a1', routeLabel: 'L', departureDate: null, count: 2, rows: [ext('e1'), ext('e2')] })
-    expect(svc.handOverBatch).not.toHaveBeenCalled()
-    expect(svc.handOver).toHaveBeenCalledTimes(2)
+    await g.handOverTrip(trip([app('1'), ext('e1'), ext('e2')]))
+    expect(svc.handOver).toHaveBeenCalledTimes(3)
+    expect(g.feedback.value).toEqual({ type: 'done', message: '3 colis remis au voyageur' })
   })
 
-  it('lot : liste tronquée (count > lignes hors Yadony) : le lot Yadony part quand même', async () => {
-    svc.handOverBatch.mockResolvedValue({ handedOver: 1, alreadyDone: 0 })
-    const g = useGuichet('s1')
-    await g.handOverTrip({ announcementId: 'a1', routeLabel: 'L', departureDate: null, count: 5, rows: [ext('e1')] })
-    expect(svc.handOverBatch).toHaveBeenCalledTimes(1)
-  })
-
-  it('lot refusé : message d’erreur', async () => {
+  it('repli : les vrais refus sont comptés, « x remis, y refusés », sans s’arrêter au premier', async () => {
     svc.handOverBatch.mockRejectedValue({ status: 404, data: { code: 'store-not-found' } })
+    svc.handOver
+      .mockResolvedValueOnce(outcome)
+      .mockRejectedValueOnce({ status: 403, data: { code: 'wrong-store' } })
+      .mockRejectedValueOnce({ status: 500 })
     const g = useGuichet('s1')
-    await g.handOverTrip({ announcementId: 'a1', routeLabel: 'L', departureDate: null, count: 1, rows: [app('1')] })
-    expect(g.feedback.value).toEqual({ type: 'error', message: 'Ce magasin n’existe plus ou a été archivé.' })
+    await g.handOverTrip(trip([app('1'), app('2'), ext('e1')]))
+    expect(svc.handOver).toHaveBeenCalledTimes(3)
+    expect(g.feedback.value).toEqual({ type: 'error', message: '1 remis, 2 refusés' })
+  })
+
+  it('lot refusé autrement (403) : message d’erreur, aucun repli', async () => {
+    svc.handOverBatch.mockRejectedValue({ status: 403, data: { code: 'wrong-store' } })
+    const g = useGuichet('s1')
+    await g.handOverTrip(trip([app('1')]))
+    expect(svc.handOver).not.toHaveBeenCalled()
+    expect(g.feedback.value).toEqual({ type: 'error', message: 'Ce magasin n’est pas le vôtre.' })
+    expect(g.busy.value).toBe(false)
   })
 
   it('trajets du magasin pour « Nouveau colis » : côté départ des listes', async () => {
@@ -408,5 +438,71 @@ describe('useGuichet : gestes de liste', () => {
     await g.refresh()
     expect(g.departureTrips.value.map(t => t.announcementId).sort()).toEqual(['a1', 'a3'])
     expect(g.tripGroups.value.map(t => t.announcementId)).toEqual(['a1'])
+  })
+})
+
+
+describe('useGuichet : relectures groupées', () => {
+  it('une rafale de gestes ne relit qu’au plus une fois toutes les 2,5 s, onglet visible et journal seulement', async () => {
+    svc.lookup.mockImplementation(async (_s: string, q: string) => found({ bidId: q, trackingNumber: q }))
+    const g = useGuichet('s1')
+    for (let i = 0; i < 6; i++) await g.handleScan(`DON-${i}`)
+    await vi.advanceTimersByTimeAsync(8000)
+    // Premier envoi : relecture tout de suite ; les cinq autres sont regroupés en une seule plus tard.
+    expect(svc.listParcels.mock.calls.filter(c => c[1] === 'TO_RECEIVE')).toHaveLength(1)
+    expect(svc.listParcels.mock.calls.filter(c => c[1] === 'TO_DELIVER')).toHaveLength(0)
+    expect(svc.journal).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(2600)
+    expect(svc.listParcels.mock.calls.filter(c => c[1] === 'TO_RECEIVE')).toHaveLength(2)
+    expect(svc.journal).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(svc.journal).toHaveBeenCalledTimes(2)
+  })
+
+  it('sur l’onglet Livraison, seule TO_DELIVER est relue ; changer d’onglet relit la liste visible', async () => {
+    const g = useGuichet('s1')
+    g.tab.value = 'LIVRAISON'
+    await vi.advanceTimersByTimeAsync(0)
+    expect(svc.listParcels).toHaveBeenCalledWith('s1', 'TO_DELIVER', expect.anything())
+    svc.listParcels.mockClear()
+    await g.afterDelivery('DON-1')
+    expect(svc.listParcels.mock.calls.map(c => c[1])).toEqual(['TO_DELIVER'])
+    g.tab.value = 'REMISE'
+    await vi.advanceTimersByTimeAsync(0)
+    expect(svc.listParcels).toHaveBeenLastCalledWith('s1', 'TO_RECEIVE', expect.anything())
+  })
+})
+
+describe('useGuichet : lectures simultanées', () => {
+  it('la réponse d’une lecture plus ancienne, arrivée en retard, ne remplace pas la carte de la dernière', async () => {
+    let answerOld!: (v: unknown) => void
+    svc.lookup.mockImplementationOnce(() => new Promise((r) => { answerOld = r }))
+    svc.lookup.mockResolvedValueOnce({ match: 'OTHER_STORE', kind: 'APP', otherStoreName: 'Lyon' })
+    const g = useGuichet('s1')
+    const first = g.handleScan('DON-OLD')
+    await g.handleScan('DON-NEW')
+    expect(g.feedback.value).toMatchObject({ type: 'other-store' })
+    answerOld({ match: 'NOT_FOUND' })
+    await first
+    expect(g.feedback.value).toMatchObject({ type: 'other-store' })
+  })
+
+  it('mais le geste du colis de la lecture ancienne est quand même programmé', async () => {
+    let answerOld!: (v: unknown) => void
+    svc.lookup.mockImplementationOnce(() => new Promise((r) => { answerOld = r }))
+    svc.lookup.mockResolvedValueOnce(found({ bidId: 'new', trackingNumber: 'DON-NEW' }))
+    const g = useGuichet('s1')
+    const first = g.handleScan('DON-OLD')
+    await g.handleScan('DON-NEW')
+    answerOld(found({ bidId: 'old', trackingNumber: 'DON-OLD' }))
+    await first
+    expect(g.gestures.pending.value.map(p => p.detail).sort()).toEqual(['DON-NEW', 'DON-OLD'])
+  })
+
+  it('geste automatique : sa requête est gardée pour l’envoi `keepalive`', async () => {
+    svc.lookup.mockResolvedValue(found())
+    const g = useGuichet('s1')
+    await g.handleScan('DON-1')
+    expect(g.gestures.pending.value).toHaveLength(1)
   })
 })

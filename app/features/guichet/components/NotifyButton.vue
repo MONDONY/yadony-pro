@@ -44,11 +44,16 @@ async function notify() {
     sharing.value = asExternal(props.parcel)
     return
   }
+  // L'onglet s'ouvre au clic, avant l'appel : après un `await`, Safari et Firefox bloquent la fenêtre.
+  const tab = window.open('', '_blank')
+  if (tab) tab.opener = null
   loading.value = true
   try {
     const url = await svc.notifyLink(props.storeId, props.parcel.bidId ?? '')
-    window.open(url, '_blank', 'noopener,noreferrer')
+    if (tab) tab.location.href = url
+    else window.open(url, '_blank', 'noopener,noreferrer')
   } catch {
+    tab?.close()
     error.value = 'Impossible de préparer le message. Réessayez.'
   } finally {
     loading.value = false

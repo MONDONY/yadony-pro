@@ -2,6 +2,7 @@ import { computed, ref } from 'vue'
 import { storesService } from '@/features/societe/services/storesService'
 import { membersService } from '@/features/societe/services/membersService'
 import { inviteLinksService } from '@/features/societe/services/inviteLinksService'
+import { refreshStoreAccess } from '@/features/societe/lib/refreshAccess'
 import { STORE_GONE, problemCode, societeErrorMessage, storeFieldFor } from '@/features/societe/lib/errors'
 import type { CompanyMember, InviteLink, Store, StoreInput } from '@/features/societe/types/index'
 
@@ -143,6 +144,7 @@ export function useStoreDetail(storeId: string) {
     saved.value = false
     try {
       store.value = await storesService().updateStore(storeId, input)
+      void refreshStoreAccess()
       saved.value = true
       return true
     } catch (e) {
@@ -192,6 +194,7 @@ export function useStoreDetail(storeId: string) {
     archiveError.value = null
     try {
       await storesService().archiveStore(storeId)
+      void refreshStoreAccess()
       archived.value = true
       archiveSummary.value = null
       return true
