@@ -13,8 +13,9 @@ vi.mock('@/features/societe/services/membersService', () => ({
 }))
 
 const push = vi.fn()
+const route = { params: {} as Record<string, string>, query: {} as Record<string, string> }
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ params: {} }),
+  useRoute: () => route,
   useRouter: () => ({ push }),
 }))
 
@@ -38,6 +39,7 @@ beforeEach(() => {
   createStore.mockReset()
   inviteMember.mockReset()
   push.mockReset()
+  route.query = {}
   vi.stubGlobal('definePageMeta', () => {})
 })
 
@@ -87,6 +89,17 @@ describe('page /societe/magasins', () => {
     ])
     const w = await mountIndex()
     expect(w.get('[data-test="tile-keepers"]').text()).toContain('2 invitations sans réponse')
+  })
+
+  it('message de retour après un magasin introuvable ou archivé', async () => {
+    listStores.mockResolvedValue([])
+    listMembers.mockResolvedValue([])
+    route.query = { notice: 'store-not-found' }
+    expect((await mountIndex()).get('[data-test="stores-notice"]').text()).toContain('n’existe plus')
+    route.query = { notice: 'archived' }
+    expect((await mountIndex()).get('[data-test="stores-notice"]').text()).toContain('archivé')
+    route.query = {}
+    expect((await mountIndex()).find('[data-test="stores-notice"]').exists()).toBe(false)
   })
 
   it('erreur de chargement : message, pas de grille', async () => {

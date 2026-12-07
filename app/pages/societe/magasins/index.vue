@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { computed, onMounted } from 'vue'
+import { useRoute } from 'vue-router'
 import { Plus, Store as StoreIcon } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Card, CardBody } from '@/components/ui/card'
@@ -11,6 +12,13 @@ definePageMeta({
   middleware: ['pro-only', 'company-only'],
   pageTitle: 'Magasins',
   pageSubtitle: 'Vos lieux de dépôt et de retrait',
+})
+
+const route = useRoute()
+const notice = computed(() => {
+  if (route.query.notice === 'store-not-found') return 'Ce magasin n’existe plus ou a été archivé.'
+  if (route.query.notice === 'archived') return 'Le magasin a été archivé.'
+  return null
 })
 
 const { stores, isLoading, error, load, keepersOf, activeCount, acceptedKeepers, unansweredKeepers } = useStores()
@@ -36,6 +44,8 @@ onMounted(load)
         data-test="tile-keepers"
       />
     </div>
+
+    <p v-if="notice" class="rounded-el bg-surface-el px-4 py-3 text-sm text-text" role="status" data-test="stores-notice">{{ notice }}</p>
 
     <p v-if="error" class="text-sm text-danger" role="alert" data-test="stores-error">{{ error }}</p>
     <p v-else-if="isLoading" class="text-sm text-text-muted" data-test="stores-loading">Chargement…</p>
