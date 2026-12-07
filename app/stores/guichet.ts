@@ -26,11 +26,12 @@ export const useGuichetStore = defineStore('guichet', {
   getters: {
     hasStorekeeperAccess: (state): boolean => state.stores.some(s => s.role === 'STOREKEEPER'),
   },
+  // Méthodes sans type de retour : l'auto-import de Nuxt prend sinon `actions` pour un export du fichier.
   actions: {
-    canOpen(storeId: string): boolean {
+    canOpen(storeId: string) {
       return this.stores.some(s => s.storeId === storeId)
     },
-    async load(): Promise<void> {
+    async load() {
       if (this.loaded) return
       if (inflight) return inflight
       const mine = generation
@@ -76,7 +77,7 @@ export const useGuichetStore = defineStore('guichet', {
       inflight = run
       return run
     },
-    reset(): void {
+    reset() {
       generation += 1
       this.stores = []
       this.loaded = false
