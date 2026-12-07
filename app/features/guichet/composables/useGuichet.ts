@@ -4,6 +4,7 @@ import { societeErrorMessage } from '@/features/societe/lib/errors'
 import { ACTION_LABEL, DONE_LABEL, TAB_LABEL, actionForTab, actionOfRow, isAutomatic, tabOfAction } from '@/features/guichet/lib/actions'
 import { cleanScan, scanContext } from '@/features/guichet/lib/scan'
 import { formatTime } from '@/features/guichet/lib/format'
+import { departureTrips as tripsOf, groupByTrip, type TripGroup } from '@/features/guichet/lib/trips'
 import { usePendingGestures } from '@/features/guichet/composables/usePendingGestures'
 import type {
   FoundLookup,
@@ -171,6 +172,55 @@ export function useGuichet(storeId: string) {
     }
   }
 
+  const tripGroups = computed(() => groupByTrip(remiseRows.value))
+  /** Trajets qui partent de ce magasin et apparaissent dans les listes (« Nouveau colis »). */
+  const departureTrips = computed(() => tripsOf(toReceive.value))
+
+  function refOfRow(r: GuichetParcel): ParcelRef {
+    return { kind: r.kind, bidId: r.bidId, externalParcelId: r.externalParcelId, trackingNumber: r.trackingNumber }
+  }
+
+  /** Lance un geste de liste : message ou erreur, puis listes et journal relus. */
+  async function act(work: () => Promise<string>): Promise<void> {
+    busy.value = true
+    try {
+      feedback.value = { type: 'done', message: await work() }
+      await refresh()
+    } catch (e) {
+      feedback.value = { type: 'error', message: societeErrorMessage(e, 'Le geste n’a pas pu être enregistré.') }
+    } finally {
+      busy.value = false
+    }
+  }
+
+  /** Remise d'un colis de la liste au voyageur. */
+  function handOverRow(r: GuichetParcel): Promise<void> {
+    return act(async () => {
+      const outcome = await svc.handOver(refOfRow(r), { method: 'MANUAL' })
+      return outcome.replayed ? alreadyDoneMessage('HAND_OVER', outcome) : `${DONE_LABEL.HAND_OVER} : ${r.trackingNumber}`
+    })
+  }
+
+  /** « Colis livré » d'un colis hors Yadony de la liste. */
+  function deliverRow(r: GuichetParcel): Promise<void> {
+    return act(async () => {
+      await svc.deliver(r.externalParcelId ?? '')
+      return `${DONE_LABEL.DELIVER} : ${r.trackingNumber}`
+    })
+  }
+
+  /** « Remettre les N colis » : lot Yadony du trajet, puis chaque colis hors Yadony du trajet un par un. */
+  function handOverTrip(group: TripGroup): Promise<void> {
+    return act(async () => {
+      const external = group.rows.filter(r => r.kind === 'EXTERNAL')
+      if (group.rows.some(r => r.kind === 'APP') || external.length < group.count) {
+        await svc.handOverBatch(group.announcementId)
+      }
+      for (const r of external) await svc.handOver(refOfRow(r), { method: 'MANUAL' })
+      return `${group.count} colis remis au voyageur`
+    })
+  }
+
   /** Livraison confirmée avec le code (carte ou dialogue) : message, puis listes et journal relus. */
   async function afterDelivery(trackingNumber: string): Promise<void> {
     feedback.value = { type: 'done', message: `${DONE_LABEL.DELIVER_WITH_CODE} : ${trackingNumber}` }
@@ -226,6 +276,7 @@ export function useGuichet(storeId: string) {
     tab, feedback, notices, busy, journal,
     toReceive, toDeliver, receptionRows, remiseRows, livraisonRows, counts,
     listsLoading, listsError,
+    tripGroups, departureTrips, handOverRow, deliverRow, handOverTrip,
     gestures, handleScan, runNow, afterDelivery, scheduleAction, refresh, loadLists, loadJournal, tabLabelOfFound,
     actionLabel: (a: GuichetAction) => ACTION_LABEL[a],
   }

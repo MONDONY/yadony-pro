@@ -325,3 +325,88 @@ describe('useGuichet : listes et journal', () => {
     expect(g.journal.value).toEqual([])
   })
 })
+
+describe('useGuichet : gestes de liste', () => {
+  const app = (id: string, over: Partial<GuichetParcel> = {}) => row({ bidId: id, trackingNumber: `DON-${id}`, status: 'HANDED_OVER', ...over })
+  const ext = (id: string, over: Partial<GuichetParcel> = {}) =>
+    row({ kind: 'EXTERNAL', bidId: null, externalParcelId: id, trackingNumber: `YD-${id}`, status: 'AT_DEPARTURE_STORE', ...over })
+
+  it('handOverRow : TRANSIT d’un colis Yadony, message, listes relues', async () => {
+    const g = useGuichet('s1')
+    await g.handOverRow(app('1'))
+    expect(svc.handOver).toHaveBeenCalledWith(
+      { kind: 'APP', bidId: '1', externalParcelId: null, trackingNumber: 'DON-1' }, { method: 'MANUAL' },
+    )
+    expect(g.feedback.value).toEqual({ type: 'done', message: 'Remis au voyageur : DON-1' })
+    expect(svc.listParcels).toHaveBeenCalled()
+  })
+
+  it('handOverRow : colis déjà remis (rejeu) et refus', async () => {
+    svc.handOver.mockResolvedValueOnce({ replayed: true, at: null, actorName: null })
+    const g = useGuichet('s1')
+    await g.handOverRow(app('1'))
+    expect(g.feedback.value).toEqual({ type: 'done', message: 'Déjà remis' })
+    svc.handOver.mockRejectedValueOnce({ status: 403, data: { code: 'wrong-store' } })
+    await g.handOverRow(app('1'))
+    expect(g.feedback.value).toEqual({ type: 'error', message: 'Ce magasin n’est pas le vôtre.' })
+  })
+
+  it('deliverRow : « Colis livré » d’un colis hors Yadony', async () => {
+    const g = useGuichet('s1')
+    await g.deliverRow(ext('e1', { status: 'ARRIVED', side: 'ARRIVAL' }))
+    expect(svc.deliver).toHaveBeenCalledWith('e1')
+    expect(g.feedback.value).toEqual({ type: 'done', message: 'Colis livré : YD-e1' })
+  })
+
+  it('lot : un seul appel `handover-to-carrier` pour les colis Yadony', async () => {
+    svc.handOverBatch.mockResolvedValue({ handedOver: 2, alreadyDone: 0 })
+    const g = useGuichet('s1')
+    await g.handOverTrip({ announcementId: 'a1', routeLabel: 'L', departureDate: null, count: 2, rows: [app('1'), app('2')] })
+    expect(svc.handOverBatch).toHaveBeenCalledTimes(1)
+    expect(svc.handOverBatch).toHaveBeenCalledWith('a1')
+    expect(svc.handOver).not.toHaveBeenCalled()
+    expect(g.feedback.value).toEqual({ type: 'done', message: '2 colis remis au voyageur' })
+  })
+
+  it('lot mixte : lot Yadony puis chaque colis hors Yadony un par un', async () => {
+    svc.handOverBatch.mockResolvedValue({ handedOver: 1, alreadyDone: 0 })
+    const g = useGuichet('s1')
+    await g.handOverTrip({ announcementId: 'a1', routeLabel: 'L', departureDate: null, count: 3, rows: [app('1'), ext('e1'), ext('e2')] })
+    expect(svc.handOverBatch).toHaveBeenCalledTimes(1)
+    expect(svc.handOver).toHaveBeenCalledTimes(2)
+  })
+
+  it('lot de colis hors Yadony seulement : pas d’appel au lot Yadony', async () => {
+    const g = useGuichet('s1')
+    await g.handOverTrip({ announcementId: 'a1', routeLabel: 'L', departureDate: null, count: 2, rows: [ext('e1'), ext('e2')] })
+    expect(svc.handOverBatch).not.toHaveBeenCalled()
+    expect(svc.handOver).toHaveBeenCalledTimes(2)
+  })
+
+  it('lot : liste tronquée (count > lignes hors Yadony) : le lot Yadony part quand même', async () => {
+    svc.handOverBatch.mockResolvedValue({ handedOver: 1, alreadyDone: 0 })
+    const g = useGuichet('s1')
+    await g.handOverTrip({ announcementId: 'a1', routeLabel: 'L', departureDate: null, count: 5, rows: [ext('e1')] })
+    expect(svc.handOverBatch).toHaveBeenCalledTimes(1)
+  })
+
+  it('lot refusé : message d’erreur', async () => {
+    svc.handOverBatch.mockRejectedValue({ status: 404, data: { code: 'store-not-found' } })
+    const g = useGuichet('s1')
+    await g.handOverTrip({ announcementId: 'a1', routeLabel: 'L', departureDate: null, count: 1, rows: [app('1')] })
+    expect(g.feedback.value).toEqual({ type: 'error', message: 'Ce magasin n’existe plus ou a été archivé.' })
+  })
+
+  it('trajets du magasin pour « Nouveau colis » : côté départ des listes', async () => {
+    svc.listParcels.mockImplementation(async (_s: string, tab: string) => ({
+      ...emptyPage,
+      content: tab === 'TO_RECEIVE'
+        ? [app('1', { announcementId: 'a1' }), app('2', { announcementId: 'a2', side: 'ARRIVAL' }), row({ announcementId: 'a3', status: 'ACCEPTED' })]
+        : [],
+    }))
+    const g = useGuichet('s1')
+    await g.refresh()
+    expect(g.departureTrips.value.map(t => t.announcementId).sort()).toEqual(['a1', 'a3'])
+    expect(g.tripGroups.value.map(t => t.announcementId)).toEqual(['a1'])
+  })
+})

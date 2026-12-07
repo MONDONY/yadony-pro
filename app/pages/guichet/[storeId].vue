@@ -7,6 +7,10 @@ import ScanResultCard from '@/features/guichet/components/ScanResultCard.vue'
 import GuichetTabs from '@/features/guichet/components/GuichetTabs.vue'
 import JournalList from '@/features/guichet/components/JournalList.vue'
 import UndoBanner from '@/features/guichet/components/UndoBanner.vue'
+import ReceptionList from '@/features/guichet/components/ReceptionList.vue'
+import RemiseTrips from '@/features/guichet/components/RemiseTrips.vue'
+import DeliveryList from '@/features/guichet/components/DeliveryList.vue'
+import NewParcelFlow from '@/features/guichet/components/NewParcelFlow.vue'
 import QrScanner from '@/features/trajets/components/QrScanner.vue'
 import { useGuichet } from '@/features/guichet/composables/useGuichet'
 import { useAuthStore } from '@/stores/auth'
@@ -29,6 +33,7 @@ const access = computed(() => guichet.stores.find(s => s.storeId === storeId))
 // L'ouverture n'est lisible que par la société : le magasinier n'a pas de lecture de la fiche du magasin.
 const details = computed(() => company.stores.find(s => s.id === storeId))
 
+const newParcel = ref(false)
 const camera = ref(false)
 const cameraError = ref<string | null>(null)
 
@@ -52,6 +57,13 @@ function onDelivered() {
   void g.afterDelivery(fb?.type === 'found' ? fb.result.trackingNumber : '')
 }
 
+/** Colis hors Yadony enregistré au comptoir : il apparaît dans la Remise après la relecture. */
+async function onCreated(parcel: { trackingNumber: string }) {
+  newParcel.value = false
+  g.feedback.value = { type: 'done', message: `Colis enregistré : ${parcel.trackingNumber}` }
+  await g.refresh()
+}
+
 onMounted(() => g.refresh())
 </script>
 
@@ -64,6 +76,7 @@ onMounted(() => g.refresh())
       :role="access?.role ?? 'STOREKEEPER'"
       :open-now="details?.openNow ?? null"
       :next-change-label="details?.nextChangeLabel ?? null"
+      @new-parcel="newParcel = true"
     />
 
     <ScanField :tab="g.tab.value" :camera-open="camera" @submit="g.handleScan" @camera="toggleCamera" />
@@ -89,6 +102,39 @@ onMounted(() => g.refresh())
 
     <GuichetTabs v-model="g.tab.value" :counts="g.counts.value" />
 
+    <div id="guichet-panel" role="tabpanel" :aria-labelledby="`guichet-tab-${g.tab.value}`">
+      <ReceptionList
+        v-if="g.tab.value === 'RECEPTION'"
+        :rows="g.receptionRows.value"
+        :loading="g.listsLoading.value"
+        :error="g.listsError.value"
+        @retry="g.loadLists"
+      />
+      <RemiseTrips
+        v-else-if="g.tab.value === 'REMISE'"
+        :rows="g.remiseRows.value"
+        :loading="g.listsLoading.value"
+        :error="g.listsError.value"
+        :busy="g.busy.value"
+        @retry="g.loadLists"
+        @batch="g.handOverTrip"
+        @hand-over="g.handOverRow"
+      />
+      <DeliveryList
+        v-else
+        :store-id="storeId"
+        :rows="g.livraisonRows.value"
+        :loading="g.listsLoading.value"
+        :error="g.listsError.value"
+        :busy="g.busy.value"
+        @retry="g.loadLists"
+        @delivered="(row) => g.afterDelivery(row.trackingNumber)"
+        @deliver="g.deliverRow"
+      />
+    </div>
+
     <JournalList :entries="g.journal.value" />
+
+    <NewParcelFlow v-if="newParcel" :trips="g.departureTrips.value" @close="newParcel = false" @created="onCreated" />
   </div>
 </template>

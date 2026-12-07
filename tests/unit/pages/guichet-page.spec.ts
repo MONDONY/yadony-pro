@@ -10,6 +10,10 @@ vi.mock('@/features/guichet/services/guichetService', async (orig) => ({
   ...(await orig<typeof import('@/features/guichet/services/guichetService')>()),
   guichetService: () => svc,
 }))
+vi.mock('@/composables/useApi', () => ({ useApi: () => vi.fn().mockResolvedValue([]), _resetApiInstance: vi.fn() }))
+vi.mock('@/features/trajets/services/configService', () => ({
+  configService: () => ({ fetchContentCategories: vi.fn().mockResolvedValue([]) }),
+}))
 vi.mock('vue-router', () => ({ useRoute: () => ({ params: { storeId: 's1' } }) }))
 vi.stubGlobal('definePageMeta', () => {})
 
@@ -229,6 +233,134 @@ describe('page /guichet/[storeId]', () => {
     const w = mountPage()
     await flushPromises()
     expect(w.find('[data-test="journal"]').exists()).toBe(false)
+    w.unmount()
+  })
+})
+
+describe('page /guichet/[storeId] : listes, lots, livraison, nouveau colis', () => {
+  const rowOf = (over: Record<string, unknown> = {}) => ({
+    bidId: 'b1', kind: 'APP', trackingNumber: 'DON-1', content: null, weightKg: null, senderShortName: 'Awa D.',
+    recipientShortName: 'Moussa K.', status: 'HANDED_OVER', departureDate: '2026-12-10', routeLabel: 'Lyon → Dakar',
+    canNotifyRecipient: false, side: 'DEPARTURE', announcementId: 'a1', tripParcelCount: 2, ...over,
+  })
+
+  function lists(toReceive: unknown[], toDeliver: unknown[] = []) {
+    svc.listParcels.mockImplementation(async (_s: string, tab: string) => ({
+      ...emptyPage, content: tab === 'TO_RECEIVE' ? toReceive : toDeliver,
+    }))
+  }
+
+  it('compteurs des trois onglets et liste de Réception', async () => {
+    lists(
+      [rowOf({ bidId: 'r', status: 'ACCEPTED' }), rowOf({ bidId: 'h1' }), rowOf({ bidId: 'h2' })],
+      [rowOf({ bidId: 'd', side: 'ARRIVAL', status: 'ARRIVED' })],
+    )
+    const w = mountPage()
+    await flushPromises()
+    expect(w.get('[data-test="guichet-tab-count-RECEPTION"]').text()).toBe('1')
+    expect(w.get('[data-test="guichet-tab-count-REMISE"]').text()).toBe('2')
+    expect(w.get('[data-test="guichet-tab-count-LIVRAISON"]').text()).toBe('1')
+    expect(w.findAll('[data-test="reception-row"]')).toHaveLength(1)
+    w.unmount()
+  })
+
+  it('erreur de liste : message et « Réessayer » relit', async () => {
+    svc.listParcels.mockRejectedValue({ status: 403, data: { code: 'wrong-store' } })
+    const w = mountPage()
+    await flushPromises()
+    expect(w.get('[data-test="list-error"]').text()).toContain('Ce magasin n’est pas le vôtre.')
+    svc.listParcels.mockResolvedValue(emptyPage)
+    await w.get('[data-test="list-retry"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-test="list-error"]').exists()).toBe(false)
+    expect(w.text()).toContain('Aucun colis à recevoir')
+    w.unmount()
+  })
+
+  it('Remise : « Remettre les 2 colis » après confirmation, lot envoyé, listes relues', async () => {
+    lists([rowOf({ bidId: 'h1' }), rowOf({ bidId: 'h2' })])
+    svc.handOverBatch.mockResolvedValue({ handedOver: 2, alreadyDone: 0 })
+    const w = mountPage()
+    await flushPromises()
+    await w.get('[data-test="guichet-tab-REMISE"]').trigger('click')
+    expect(w.get('[data-test="trip-batch"]').text()).toBe('Remettre les 2 colis')
+    await w.get('[data-test="trip-batch"]').trigger('click')
+    ;(document.body.querySelector('[data-test="external-confirm-ok"]') as HTMLElement).click()
+    await flushPromises()
+    expect(svc.handOverBatch).toHaveBeenCalledWith('a1')
+    expect(w.get('[data-test="result-done"]').text()).toBe('2 colis remis au voyageur')
+    w.unmount()
+  })
+
+  it('Remise : un colis à la fois', async () => {
+    lists([rowOf({ bidId: 'h1' })])
+    svc.handOver.mockResolvedValue({ replayed: false, at: null, actorName: null })
+    const w = mountPage()
+    await flushPromises()
+    await w.get('[data-test="guichet-tab-REMISE"]').trigger('click')
+    await w.get('[data-test="row-hand-over"]').trigger('click')
+    await flushPromises()
+    expect(svc.handOver).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+
+  it('Livraison : « Colis livré » d’un colis hors Yadony après confirmation', async () => {
+    lists([], [rowOf({ kind: 'EXTERNAL', bidId: null, externalParcelId: 'e1', trackingNumber: 'YD-1', side: 'ARRIVAL', status: 'ARRIVED' })])
+    svc.deliver.mockResolvedValue({ replayed: false, at: null, actorName: null })
+    const w = mountPage()
+    await flushPromises()
+    await w.get('[data-test="guichet-tab-LIVRAISON"]').trigger('click')
+    await w.get('[data-test="row-deliver"]').trigger('click')
+    ;(document.body.querySelector('[data-test="external-confirm-ok"]') as HTMLElement).click()
+    await flushPromises()
+    expect(svc.deliver).toHaveBeenCalledWith('e1')
+    expect(w.get('[data-test="result-done"]').text()).toBe('Colis livré : YD-1')
+    w.unmount()
+  })
+
+  it('Livraison : code de retrait d’un colis Yadony dans le dialogue', async () => {
+    lists([], [rowOf({ side: 'ARRIVAL', status: 'ARRIVED' })])
+    svc.deliverWithCode.mockResolvedValue(undefined)
+    const w = mountPage()
+    await flushPromises()
+    await w.get('[data-test="guichet-tab-LIVRAISON"]').trigger('click')
+    await w.get('[data-test="row-code"]').trigger('click')
+    const input = document.body.querySelector('[data-test="code-input"]') as HTMLInputElement
+    input.value = '654321'
+    input.dispatchEvent(new Event('input'))
+    ;(document.body.querySelector('[data-test="code-form"]') as HTMLFormElement).dispatchEvent(new Event('submit', { cancelable: true }))
+    await flushPromises()
+    expect(svc.deliverWithCode).toHaveBeenCalledWith('b1', '654321', undefined)
+    expect(w.get('[data-test="result-done"]').text()).toBe('Colis livré : DON-1')
+    w.unmount()
+  })
+
+  it('Nouveau colis sans trajet : « Aucun trajet ne part de ce magasin pour l’instant »', async () => {
+    lists([])
+    const w = mountPage()
+    await flushPromises()
+    await w.get('[data-test="new-parcel"]').trigger('click')
+    expect(document.body.querySelector('[data-test="new-parcel-none"]')).not.toBeNull()
+    ;(document.body.querySelector('[data-test="new-parcel-close"]') as HTMLElement).click()
+    await flushPromises()
+    expect(document.body.querySelector('[data-test="new-parcel-trips"]')).toBeNull()
+    w.unmount()
+  })
+
+  it('Nouveau colis avec trajet : choix du trajet, formulaire, puis listes relues', async () => {
+    lists([rowOf({ bidId: 'h1' })])
+    const w = mountPage()
+    await flushPromises()
+    await w.get('[data-test="new-parcel"]').trigger('click')
+    ;(document.body.querySelector('[data-test="new-parcel-trip-a1"]') as HTMLElement).click()
+    await flushPromises()
+    expect(document.body.querySelector('[data-test="ext-panel"]')).not.toBeNull()
+    svc.listParcels.mockClear()
+    w.findComponent({ name: 'NewExternalParcelPanel' }).vm.$emit('created', { trackingNumber: 'YD-EXT-9' })
+    await flushPromises()
+    expect(w.get('[data-test="result-done"]').text()).toBe('Colis enregistré : YD-EXT-9')
+    expect(svc.listParcels).toHaveBeenCalled()
+    expect(document.body.querySelector('[data-test="ext-panel"]')).toBeNull()
     w.unmount()
   })
 })
