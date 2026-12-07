@@ -58,7 +58,19 @@ export function useTripDetail(tripId: string) {
   const conversationsSvc = conversationsService()
   const router = useRouter()
 
-  async function fetchTrip(): Promise<void> {
+  /**
+   * Charge le trajet. `silent` le relit sans remplacer la page par le squelette ni afficher
+   * d'erreur : les panneaux ouverts (colis hors Yadony, partage) restent en place.
+   */
+  async function fetchTrip(silent = false): Promise<void> {
+    if (silent) {
+      try {
+        trip.value = await svc.getAnnouncement(tripId)
+      } catch {
+        // Le trajet affiché reste celui d'avant ; le prochain chargement complet dira l'erreur.
+      }
+      return
+    }
     isLoading.value = true
     error.value = null
     try {

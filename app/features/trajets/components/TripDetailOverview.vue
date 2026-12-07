@@ -164,6 +164,13 @@ const pricingModeLabel = computed(() => {
             />
           </div>
           <p class="text-xs text-text-muted text-right"><span class="font-mono tabular-nums">{{ fillPct }}%</span> rempli</p>
+          <p
+            v-if="(trip.externalParcelKg ?? 0) > 0"
+            class="text-xs text-text-muted"
+            data-test="overview-external-kg"
+          >
+            dont <span class="font-mono tabular-nums">{{ String(trip.externalParcelKg).replace('.', ',') }}</span> kg de colis hors Yadony
+          </p>
         </div>
 
         <div class="grid grid-cols-2 gap-3 pt-1">
