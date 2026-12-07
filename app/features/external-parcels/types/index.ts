@@ -10,7 +10,7 @@ export type ExternalParcelStatus =
   | 'CANCELLED'
   | 'UNKNOWN'
 
-export type ExternalParcelAction = 'deliver' | 'return' | 'cancel'
+export type ExternalParcelAction = 'handover' | 'arrive' | 'deliver' | 'return' | 'cancel'
 
 export interface ExternalParcel {
   id: string

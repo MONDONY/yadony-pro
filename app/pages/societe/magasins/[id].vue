@@ -2,7 +2,7 @@
 import { onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { useStoreDetail } from '@/features/societe/composables/useStoreDetail'
 import TabsBar from '@/features/societe/components/TabsBar.vue'
 import StoreTeamTab from '@/features/societe/components/StoreTeamTab.vue'
@@ -65,6 +65,13 @@ async function onArchive() {
           <p class="text-sm text-text-muted" data-test="detail-city">{{ d.store.value.city }}</p>
         </div>
         <div class="flex gap-2">
+          <NuxtLink
+            :to="`/guichet/${storeId}`"
+            :class="buttonVariants({ variant: 'outline' })"
+            data-test="detail-guichet"
+          >
+            Ouvrir le guichet
+          </NuxtLink>
           <Button variant="outline" data-test="detail-edit" @click="tab = 'settings'">Modifier</Button>
           <Button data-test="detail-invite" @click="showInvite = true">Inviter</Button>
         </div>

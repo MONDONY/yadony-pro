@@ -67,6 +67,12 @@ describe('page /societe/magasins/[id]', () => {
     expect(w.findAll('[data-test^="team-row-"]')).toHaveLength(2)
   })
 
+  it('« Ouvrir le guichet » mène au guichet de ce magasin', async () => {
+    const w = await mountPage()
+    expect(w.get('[data-test="detail-guichet"]').attributes('href')).toBe('/guichet/s1')
+    expect(w.get('[data-test="detail-guichet"]').text()).toBe('Ouvrir le guichet')
+  })
+
   it('« Inviter » ouvre la modale réglée sur Magasinier et ce magasin ; l’invitation recharge l’équipe', async () => {
     s.inviteMember.mockResolvedValue({})
     const w = await mountPage()

@@ -1,11 +1,14 @@
 import { defineStore } from 'pinia'
 import { storesService } from '@/features/societe/services/storesService'
 import { httpStatusOf } from '@/features/societe/lib/errors'
+import type { Store } from '@/features/societe/types/index'
 
 export type CompanyStatus = 'unknown' | 'company' | 'not-company'
 
 interface CompanyState {
   status: CompanyStatus
+  /** Magasins lus par la sonde : le guichet et le menu s'en servent sans second appel. */
+  stores: Store[]
 }
 
 // Sonde en cours : plusieurs appelants (menu, garde) n'envoient qu'une requête.
@@ -17,7 +20,7 @@ let generation = 0
 // Magasins de la société : le back répond 404 quand le drapeau est éteint et 403 quand le compte n'est pas une
 // société. Dans les deux cas la fonction n'existe pas pour ce compte : aucune entrée de menu, aucune page, aucun message.
 export const useCompanyStore = defineStore('company', {
-  state: (): CompanyState => ({ status: 'unknown' }),
+  state: (): CompanyState => ({ status: 'unknown', stores: [] }),
   getters: {
     isCompany: (state): boolean => state.status === 'company',
   },
@@ -28,8 +31,11 @@ export const useCompanyStore = defineStore('company', {
       const mine = generation
       const run = (async () => {
         try {
-          await storesService().listStores()
-          if (mine === generation) this.status = 'company'
+          const stores = await storesService().listStores()
+          if (mine === generation) {
+            this.status = 'company'
+            this.stores = Array.isArray(stores) ? stores : []
+          }
         } catch (e) {
           const status = httpStatusOf(e)
           if (mine === generation && (status === 403 || status === 404)) this.status = 'not-company'
@@ -41,9 +47,30 @@ export const useCompanyStore = defineStore('company', {
       inflight = run
       return run
     },
+    /**
+     * Relit les magasins après une création, une modification ou un archivage : le menu et le guichet les lisent ici.
+     * Échec réseau ou 5xx : on garde l'état connu, une relecture ultérieure corrigera.
+     */
+    async reload(): Promise<void> {
+      const mine = generation
+      try {
+        const stores = await storesService().listStores()
+        if (mine === generation) {
+          this.status = 'company'
+          this.stores = Array.isArray(stores) ? stores : []
+        }
+      } catch (e) {
+        const status = httpStatusOf(e)
+        if (mine === generation && (status === 403 || status === 404)) {
+          this.status = 'not-company'
+          this.stores = []
+        }
+      }
+    },
     reset(): void {
       generation += 1
       this.status = 'unknown'
+      this.stores = []
       inflight = null
     },
   },

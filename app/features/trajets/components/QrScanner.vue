@@ -2,6 +2,12 @@
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 
+const props = withDefaults(defineProps<{
+  /** Formats lus par le détecteur : le QR par défaut, le guichet y ajoute `code_128` (codes-barres des lecteurs). */
+  formats?: string[]
+  /** Vouvoiement, sans renvoi à une confirmation manuelle (guichet du magasin). */
+  formal?: boolean
+}>(), { formats: () => ['qr_code'], formal: false })
 const emit = defineEmits<{ detected: [value: string]; error: [message: string] }>()
 
 const videoRef = ref<HTMLVideoElement | null>(null)
@@ -46,7 +52,7 @@ onMounted(async () => {
     return
   }
   try {
-    detector = new BarcodeDetectorCtor({ formats: ['qr_code'] }) as typeof detector
+    detector = new BarcodeDetectorCtor({ formats: props.formats }) as typeof detector
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
     if (videoRef.value) {
       videoRef.value.srcObject = stream
@@ -70,13 +76,17 @@ onBeforeUnmount(stopCamera)
       <div v-if="status === 'scanning'" class="absolute inset-6 border-2 border-white/70 rounded-card pointer-events-none" />
     </div>
     <p v-if="status === 'scanning'" class="text-center text-sm text-text-muted" data-test="qr-scanning">
-      Vise le QR code du colis…
+      {{ formal ? 'Visez le code du colis…' : 'Vise le QR code du colis…' }}
     </p>
     <p v-else-if="status === 'unsupported'" class="text-center text-sm text-danger" data-test="qr-unsupported">
-      Le scan QR n'est pas disponible sur ce navigateur. Utilise le bouton de confirmation manuelle.
+      {{ formal
+        ? 'La caméra ne peut pas lire les codes sur ce navigateur. Saisissez le numéro du colis dans le champ.'
+        : "Le scan QR n'est pas disponible sur ce navigateur. Utilise le bouton de confirmation manuelle." }}
     </p>
     <p v-else-if="status === 'denied'" class="text-center text-sm text-danger" data-test="qr-denied">
-      Accès à la caméra refusé. Autorise la caméra ou confirme manuellement.
+      {{ formal
+        ? 'Accès à la caméra refusé. Autorisez la caméra ou saisissez le numéro du colis dans le champ.'
+        : 'Accès à la caméra refusé. Autorise la caméra ou confirme manuellement.' }}
     </p>
   </div>
 </template>

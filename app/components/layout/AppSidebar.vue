@@ -23,25 +23,34 @@ import {
   LifeBuoy,
   Store,
   Users,
+  ScanBarcode,
 } from 'lucide-vue-next'
 import { computed, onMounted } from 'vue'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { useAuthStore } from '@/stores/auth'
 import { useCompanyStore } from '@/stores/company'
+import { useGuichetStore } from '@/stores/guichet'
 import { useSidebar } from '@/composables/useSidebar'
 import NavItem from './NavItem.vue'
 
 const auth = useAuthStore()
 const company = useCompanyStore()
+const guichet = useGuichetStore()
 const { isOpen, close } = useSidebar()
 const initials = computed(() =>
   auth.user?.displayName?.split(' ').map(p => p[0]).join('').slice(0, 2).toUpperCase() ?? '?',
 )
 
+// Un lien « Guichet » par magasin ouvrable : ceux de la société, et celui d'un magasinier même abonné PRO.
+const guichetStores = computed(() => guichet.stores)
+
 // Le groupe « Société » n'apparaît que si le back répond à la sonde des magasins.
 onMounted(() => {
-  if (auth.isAuthenticated && auth.isProAccount) company.probe()
+  if (auth.isAuthenticated && auth.isProAccount) {
+    company.probe()
+    guichet.load()
+  }
 })
 </script>
 
@@ -167,6 +176,20 @@ onMounted(() => {
         </NavItem>
         <NavItem to="/societe/equipe" label="Équipe">
           <template #icon><Users class="w-4 h-4" /></template>
+        </NavItem>
+      </template>
+      <template v-if="guichetStores.length > 0">
+        <p v-if="!company.isCompany" class="px-4 pt-4 pb-1 text-2xs font-semibold uppercase tracking-[0.12em] text-text-subtle" data-test="nav-guichet-label">
+          Guichet
+        </p>
+        <NavItem
+          v-for="s in guichetStores"
+          :key="s.storeId"
+          :to="`/guichet/${s.storeId}`"
+          :label="guichetStores.length > 1 ? `Guichet ${s.storeName}` : 'Guichet'"
+          :data-test="`nav-guichet-${s.storeId}`"
+        >
+          <template #icon><ScanBarcode class="w-4 h-4" /></template>
         </NavItem>
       </template>
     </nav>
