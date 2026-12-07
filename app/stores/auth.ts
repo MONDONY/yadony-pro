@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { useApi } from '@/composables/useApi'
+import { useCompanyStore } from '@/stores/company'
 
 export interface AuthUser {
   id: string
@@ -40,12 +41,16 @@ export const useAuthStore = defineStore('auth', {
   },
   actions: {
     setSession(token: string, user: AuthUser) {
+      // Un autre compte ne reprend pas la sonde « société » du précédent.
+      if (this.user?.id !== user.id) useCompanyStore().reset()
       this.idToken = token
       this.user = user
     },
     clear() {
       this.idToken = null
       this.user = null
+      // La sonde « société » appartient à la session : le prochain compte la refait.
+      useCompanyStore().reset()
     },
     async refreshUser() {
       if (!this.idToken) return

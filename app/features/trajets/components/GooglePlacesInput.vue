@@ -83,6 +83,9 @@ async function selectSuggestion(suggestion: PlaceSuggestion) {
       label: details.label,
       lat: details.lat,
       lng: details.lng,
+      // Ville et pays ne sont transmis que si le back les a lus : le contenu des formulaires de trajet reste inchangé.
+      ...(details.city ? { city: details.city } : {}),
+      ...(details.country ? { country: details.country } : {}),
     }
     emit('update:modelValue', selected)
     query.value = details.label

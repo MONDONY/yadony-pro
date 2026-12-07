@@ -23,6 +23,9 @@ export interface PlaceDetails {
   label: string
   lat: number
   lng: number
+  /** Ville et pays (code ISO-2) lus par le back dans la réponse de Google ; absents d'un ancien serveur. */
+  city?: string | null
+  country?: string | null
 }
 
 export interface SelectedPlace {
@@ -30,6 +33,8 @@ export interface SelectedPlace {
   label: string
   lat: number
   lng: number
+  city?: string | null
+  country?: string | null
 }
 
 export interface UserTripTemplate {
