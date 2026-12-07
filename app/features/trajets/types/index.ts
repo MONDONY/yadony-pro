@@ -220,6 +220,17 @@ export interface Trip {
   confirmedParcelCount: number
   pendingBidCount: number
   reservedRevenueEuros: number
+  /**
+   * Colis hors Yadony du trajet : nombre et kilos. Servis seulement quand la fonction est
+   * allumée et que le lecteur fait partie de l'équipe ; absents ou nuls sinon (rien à afficher).
+   */
+  externalParcelCount?: number | null
+  externalParcelKg?: number | null
+  /** Part réservée à la négociation (trajet dédié) : un colis hors Yadony n'y est pas accepté. */
+  reservedKg?: number | null
+  /** Pays ISO-2 de départ et d'arrivée ; absents sur un ancien contrat. */
+  departureCountryCode?: string | null
+  arrivalCountryCode?: string | null
   createdAt: string
 }
 
