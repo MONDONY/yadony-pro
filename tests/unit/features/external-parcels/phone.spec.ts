@@ -11,7 +11,7 @@ describe('toE164 (colis hors Yadony)', () => {
   })
 
   it('garde le zéro de tête là où il fait partie du numéro (Côte d\'Ivoire)', () => {
-    expect(toE164('+225', '07 48 84 08 74')).toBe('+2250748840874')
+    expect(toE164('+225', '07 12 34 56 78')).toBe('+2250712345678')
   })
 
   it('retire espaces, points, tirets et parenthèses', () => {

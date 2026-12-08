@@ -30,7 +30,7 @@ export interface Country {
 const MAIN: Country[] = [
   { code: 'FR', flag: '🇫🇷', name: 'France', dial: '+33', strip: true, hint: '06 12 34 56 78' },
   { code: 'SN', flag: '🇸🇳', name: 'Sénégal', dial: '+221', strip: false, hint: '77 123 45 67' },
-  { code: 'CI', flag: '🇨🇮', name: "Côte d'Ivoire", dial: '+225', strip: false, hint: '07 48 84 08 74' },
+  { code: 'CI', flag: '🇨🇮', name: "Côte d'Ivoire", dial: '+225', strip: false, hint: '07 12 34 56 78' },
   { code: 'ML', flag: '🇲🇱', name: 'Mali', dial: '+223', strip: false, hint: '76 12 34 56' },
   { code: 'CM', flag: '🇨🇲', name: 'Cameroun', dial: '+237', strip: false, hint: '6 71 23 45 67' },
   { code: 'GN', flag: '🇬🇳', name: 'Guinée', dial: '+224', strip: false, hint: '622 12 34 56' },
