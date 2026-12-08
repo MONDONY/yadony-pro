@@ -141,8 +141,8 @@ describe('PhoneNumberForm', () => {
     it('garde le 0 ivoirien', async () => {
       const wrapper = mount(PhoneNumberForm)
       await wrapper.findAll('[data-test="country-chip"]')[2]!.trigger('click') // CI
-      await submitWith(wrapper, '07 48 84 08 74')
-      expect(sendOtpMock).toHaveBeenCalledWith('+2250748840874', 'recaptcha-container')
+      await submitWith(wrapper, '07 12 34 56 78')
+      expect(sendOtpMock).toHaveBeenCalledWith('+2250712345678', 'recaptcha-container')
     })
 
     it('accepte un numéro canadien choisi dans la liste', async () => {

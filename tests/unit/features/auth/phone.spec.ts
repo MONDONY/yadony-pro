@@ -73,7 +73,7 @@ describe('toE164', () => {
   })
 
   it('garde le 0 en Côte d’Ivoire et en Italie', () => {
-    expect(toE164(c('CI'), '07 48 84 08 74')).toBe('+2250748840874')
+    expect(toE164(c('CI'), '07 12 34 56 78')).toBe('+2250712345678')
     expect(toE164(c('IT'), '06 1234 5678')).toBe('+390612345678')
   })
 
@@ -115,7 +115,7 @@ describe('détection du pays', () => {
   })
 
   it('choisit l’indicatif le plus long', () => {
-    expect(countryForInternational('+2250748840874')?.code).toBe('CI')
+    expect(countryForInternational('+2250712345678')?.code).toBe('CI')
     expect(countryForInternational('+33612345678')?.code).toBe('FR')
     expect(countryForInternational('243812345678')?.code).toBe('CD')
   })
