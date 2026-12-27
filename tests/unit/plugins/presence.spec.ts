@@ -6,6 +6,9 @@ const apiMock = vi.fn()
 vi.mock('@/composables/useApi', () => ({ useApi: () => apiMock }))
 vi.stubGlobal('defineNuxtPlugin', (fn: () => void) => fn)
 
+const firebaseAuth: { currentUser: { getIdToken: () => Promise<string> } | null } = { currentUser: null }
+vi.stubGlobal('useNuxtApp', () => ({ $firebaseAuth: firebaseAuth }))
+
 import { useAuthStore } from '@/stores/auth'
 
 const user = {
@@ -22,6 +25,7 @@ describe('plugin présence', () => {
     vi.useFakeTimers()
     visibility = 'visible'
     listeners = []
+    firebaseAuth.currentUser = null
     vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility)
     // Captés au lieu d'être posés : ceux d'un test n'atteignent pas le suivant.
     vi.spyOn(document, 'addEventListener').mockImplementation((type, listener) => {
@@ -66,6 +70,7 @@ describe('plugin présence', () => {
   it('session restaurée avant le plugin : signale tout de suite', async () => {
     await signIn()
     await install()
+    await vi.advanceTimersByTimeAsync(0)
     expect(apiMock).toHaveBeenCalledTimes(1)
   })
 
@@ -103,6 +108,32 @@ describe('plugin présence', () => {
     await signIn()
     await vi.advanceTimersByTimeAsync(PRESENCE_SIGNAL_MS * 5)
     expect(apiMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('jeton expiré au bout d’une heure : renouvelé avant le signal', async () => {
+    firebaseAuth.currentUser = { getIdToken: async () => 'frais' }
+    let sentWith: string | null = null
+    apiMock.mockImplementation(async () => { sentWith = useAuthStore().idToken })
+    await install()
+    await signIn()
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(sentWith).toBe('frais')
+    expect(apiMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('déconnexion pendant le renouvellement : la session n’est pas rouverte', async () => {
+    let release!: (token: string) => void
+    firebaseAuth.currentUser = { getIdToken: () => new Promise((resolve) => { release = resolve }) }
+    await install()
+    await signIn()
+    useAuthStore().clear()
+    await nextTick()
+    release('frais')
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(useAuthStore().idToken).toBeNull()
+    expect(apiMock).not.toHaveBeenCalled()
   })
 
   it('un refus du signal ne déconnecte pas : le traitement commun des erreurs est neutralisé', async () => {

@@ -14,11 +14,24 @@ export const PRESENCE_SIGNAL_MS = 50_000
  */
 export default defineNuxtPlugin(() => {
   const auth = useAuthStore()
+  const { $firebaseAuth } = useNuxtApp()
   let timer: ReturnType<typeof setInterval> | null = null
   let unsupported = false
 
+  /**
+   * Un jeton Firebase vit une heure et rien d'autre ne le renouvelle sur un onglet inactif : sans
+   * ceci, le signal serait refusé et la personne paraîtrait absente. Sans réseau tant qu'il est valable.
+   */
+  async function refreshToken() {
+    const token = await $firebaseAuth?.currentUser?.getIdToken()
+    // Déconnexion pendant l'attente : ne pas rouvrir la session.
+    if (token && auth.isAuthenticated) auth.idToken = token
+  }
+
   async function signal() {
     try {
+      await refreshToken()
+      if (!auth.isAuthenticated) return
       await useApi()('/auth/me/presence', {
         method: 'POST',
         // Remplace le traitement commun de `useApi` : un signal de fond ne doit ni déconnecter
